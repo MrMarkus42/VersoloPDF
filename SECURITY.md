@@ -103,7 +103,7 @@ dazu die Tests unter Windows und macOS auf GitHub Actions.
 | Lizenzen | `scripts/check-licenses.py` | bestanden |
 | Statische Analyse | `cargo clippy` für Linux, Windows, macOS | bestanden, keine Warnungen |
 | Tests mit beschädigten und manipulierten PDFs | `tests/robustness.rs`, `tests/engine.rs` | bestanden |
-| Tests unter Windows und macOS | GitHub Actions | ausstehend |
+| Tests unter Windows und macOS | GitHub Actions | bestanden (Windows mit Kern im Programmordner, macOS) |
 
 Anmerkungen zu `cargo audit`:
 
