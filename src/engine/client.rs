@@ -121,9 +121,9 @@ fn start_helper(exe: &std::path::Path) -> Result<Helper> {
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let ms = started.elapsed().as_millis();
         if LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            log::debug!("PDF-Kern geschützt gestartet in {ms} ms: {}", hello.detail);
+            log::debug!("PDF-Kern geschützt gestartet: {} ({ms} ms)", hello.detail);
         } else {
-            log::info!("PDF-Kern geschützt gestartet in {ms} ms: {}", hello.detail);
+            log::info!("PDF-Kern geschützt gestartet: {} ({ms} ms)", hello.detail);
         }
         set_status(Protection::Protected(hello.detail));
     } else {
