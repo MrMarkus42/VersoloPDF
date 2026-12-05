@@ -8,9 +8,12 @@
 //! code, unknown fonts and extension DLLs.
 //!
 //! Windows only lets an AppContainer process load files that are shared
-//! with it, so the program file and PDFium are copied into
+//! with it. Installed copies run the helper straight from the program
+//! folder: Program Files is shared with all AppContainers, and the installer
+//! shares a per-user program folder the same way (read and execute only).
+//! Otherwise (the zip package) the program file and PDFium are copied into
 //! `%LOCALAPPDATA%\VersoloPDF\engine\<version>` and that folder is shared
-//! with the container (read and execute only).
+//! with the container.
 
 #![allow(unsafe_code)]
 
@@ -24,8 +27,9 @@ use windows_sys::Win32::Foundation::{
     SetHandleInformation,
 };
 use windows_sys::Win32::Security::Authorization::{
-    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT,
-    SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetEffectiveRightsFromAclW,
+    GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW,
+    TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -35,6 +39,7 @@ use windows_sys::Win32::Security::{
     SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY,
     TokenIsAppContainer,
 };
+use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -190,14 +195,89 @@ fn share_with(dir: &Path, sid: &Sid) -> std::io::Result<()> {
     result
 }
 
-/// The folder the container may read: program file and PDFium, copied
-/// once per version.
+/// ALL APPLICATION PACKAGES: every AppContainer. Program Files grants it
+/// read and execute; the installer grants the same on its program folder.
+const ALL_APP_PACKAGES: &str = "S-1-15-2-1";
+
+/// Whether the container may read and run `file` as it is, without any
+/// change to its rights.
+fn container_may_run(file: &Path, sid: &Sid) -> bool {
+    let path = wide(file.as_os_str());
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: out pointers; the descriptor is freed below.
+    let err = unsafe {
+        GetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if err != 0 {
+        return false;
+    }
+    let mut any: PSID = std::ptr::null_mut();
+    let any_text = wide(OsStr::new(ALL_APP_PACKAGES));
+    // SAFETY: valid string; `any` receives a SID freed below.
+    unsafe { ConvertStringSidToSidW(any_text.as_ptr(), &mut any) };
+    let need = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+    // A missing DACL would allow everything; treat it as not shared, so the
+    // helper only ever runs from a folder that was shared on purpose.
+    let allowed = !dacl.is_null()
+        && [sid.0, any].into_iter().filter(|s| !s.is_null()).any(|who| {
+            let trustee = TRUSTEE_W {
+                pMultipleTrustee: std::ptr::null_mut(),
+                MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+                TrusteeForm: TRUSTEE_IS_SID,
+                TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+                ptstrName: who.cast(),
+            };
+            let mut rights = 0u32;
+            // SAFETY: `dacl` belongs to `descriptor`, still alive.
+            let err = unsafe { GetEffectiveRightsFromAclW(dacl, &trustee, &mut rights) };
+            err == 0 && rights & need == need
+        });
+    // SAFETY: allocated by the calls above, freed once.
+    unsafe {
+        if !any.is_null() {
+            LocalFree(any);
+        }
+        LocalFree(descriptor);
+    }
+    allowed
+}
+
+/// The program folder, when the container may already run the helper and
+/// PDFium there (installed copies).
+fn installed_dir(exe: &Path, sid: &Sid) -> Option<PathBuf> {
+    let named = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("versolopdf-engine.exe"));
+    let dir = exe.parent()?;
+    let library = dir.join("pdfium.dll");
+    (named && library.is_file() && container_may_run(exe, sid) && container_may_run(&library, sid))
+        .then(|| dir.to_path_buf())
+}
+
+/// The folder the container may read: the program folder of an installed
+/// copy, otherwise program file and PDFium copied once per version.
 fn engine_dir(exe: &Path, sid: &Sid) -> std::io::Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or_else(|| std::io::Error::other("LOCALAPPDATA not set"))?
         .join("VersoloPDF")
         .join("engine");
+    if let Some(dir) = installed_dir(exe, sid) {
+        // Copies made by earlier versions are no longer needed (a copy still
+        // in use by another running version stays until next time).
+        if base.is_dir() {
+            std::fs::remove_dir_all(&base).ok();
+        }
+        return Ok(dir);
+    }
     let meta = std::fs::metadata(exe)?;
     let stamp = meta
         .modified()
@@ -368,14 +448,24 @@ struct Prepared {
 unsafe impl Send for Prepared {}
 unsafe impl Sync for Prepared {}
 
+static PREPARED: std::sync::Mutex<Option<&'static Prepared>> = std::sync::Mutex::new(None);
+
+/// The folder the helper is started from (after the first start).
+pub fn engine_folder() -> Option<PathBuf> {
+    PREPARED.lock().ok().and_then(|p| p.map(|p| p.dir.clone()))
+}
+
 fn prepared(exe: &Path) -> std::io::Result<&'static Prepared> {
-    static PREPARED: std::sync::Mutex<Option<&'static Prepared>> = std::sync::Mutex::new(None);
     let mut slot = PREPARED.lock().map_err(|_| std::io::Error::other("lock"))?;
     if let Some(p) = *slot {
         return Ok(p);
     }
+    let started = std::time::Instant::now();
     let sid = container_sid()?;
     let dir = engine_dir(exe, &sid)?;
+    let place =
+        if exe.parent() == Some(dir.as_path()) { "Programmordner" } else { "Kopie im Benutzerordner" };
+    log::info!("PDF-Kern vorbereitet ({place}) in {} ms", started.elapsed().as_millis());
     let p: &'static Prepared = Box::leak(Box::new(Prepared { sid, dir }));
     *slot = Some(p);
     Ok(p)

@@ -87,3 +87,43 @@ VersoloPDF opens files from untrusted sources, so it is built defensively:
   are no longer used. Removed text therefore cannot be recovered from the
   saved file. (Text in other places, e.g. comments, bookmarks or metadata, is
   not touched and should be checked separately.)
+
+## Prüfprotokoll
+
+Vor jedem Release läuft `scripts/check.sh` auf dem Linux-Entwicklungsrechner,
+dazu die Tests unter Windows und macOS auf GitHub Actions.
+
+### 1.5.2 (2026-12-05)
+
+| Prüfung | Werkzeug | Ergebnis |
+| --- | --- | --- |
+| Geheimnisse in der Git-Historie | Mustersuche in `scripts/check.sh` (gitleaks nicht installiert) | bestanden, keine Funde |
+| Schwachstellen der Bibliotheken | `cargo audit` | bestanden, siehe Anmerkungen |
+| Alter der Bibliotheken (mindestens 14 Tage) | `scripts/check-release-age.py` | bestanden |
+| Lizenzen | `scripts/check-licenses.py` | bestanden |
+| Statische Analyse | `cargo clippy` für Linux, Windows, macOS | bestanden, keine Warnungen |
+| Tests mit beschädigten und manipulierten PDFs | `tests/robustness.rs`, `tests/engine.rs` | bestanden |
+| Tests unter Windows und macOS | GitHub Actions | ausstehend |
+
+Anmerkungen zu `cargo audit`:
+
+* RUSTSEC-2026-0620 (curve25519-dalek 5.0.0, Rechenfehler im AVX-512-Teil):
+  betrifft nur `ed25519-dalek`, das ausschließlich in den Tests verwendet
+  wird, nicht im Programm; der AVX-512-Teil wird mit einem stabilen Compiler
+  gar nicht gebaut. Die Korrektur 5.1.0 ist vom 29.11.2026 und nach der
+  14-Tage-Regel ab dem 13.12.2026 erlaubt. Bis dahin in `.cargo/audit.toml`
+  begründet ausgenommen.
+* pin-project-lite 0.2.17 wurde vom Autor zurückgezogen, ebenso alle älteren
+  Versionen. Die neue Version 0.2.19 (2.12.2026) prüft beim Übersetzen
+  strenger und lehnt fehlerhafte Schreibweisen ab. Alle Bibliotheken lassen
+  sich mit 0.2.19 für Linux, Windows und macOS übersetzen, nutzen also keine
+  solche Schreibweise; damit ist das Ergebnis mit 0.2.17 gleichwertig. Der
+  Wechsel auf 0.2.19 folgt, sobald sie 14 Tage alt ist (ab 16.12.2026).
+* Als nicht mehr gepflegt gemeldet: chrono (über pdfium-render, für Datumsangaben in
+  Metadaten) sowie zbus_names, zvariant, zvariant_derive (Bildschirmleser
+  unter Linux, über egui). Keine bekannte Schwachstelle; Ersatz wird geprüft,
+  sobald die Oberflächenbibliothek umstellt.
+
+Offene Punkte: Ein eigenes Werkzeug für die Geheimnissuche (gitleaks) ist
+noch nicht eingerichtet; bis dahin sucht `scripts/check.sh` nach typischen
+Schlüssel- und Token-Mustern.

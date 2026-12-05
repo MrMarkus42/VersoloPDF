@@ -108,6 +108,7 @@ enum Conn {
 
 fn start_helper(exe: &std::path::Path) -> Result<Helper> {
     let fail = |e: String| Error::Pdfium(format!("PDF-Kern konnte nicht gestartet werden: {e}"));
+    let started = std::time::Instant::now();
     let mut helper = sandbox::spawn(exe).map_err(|e| fail(e.to_string()))?;
     let first = helper.receive(START_LIMIT).map_err(|e| fail(e.to_string()))?;
     let hello: Hello = read_answer(&first)?;
@@ -118,10 +119,11 @@ fn start_helper(exe: &std::path::Path) -> Result<Helper> {
         // Once per run in the log; every document (and every preview) gets
         // its own helper, which would fill it.
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let ms = started.elapsed().as_millis();
         if LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            log::debug!("PDF-Kern geschützt gestartet: {}", hello.detail);
+            log::debug!("PDF-Kern geschützt gestartet in {ms} ms: {}", hello.detail);
         } else {
-            log::info!("PDF-Kern geschützt gestartet: {}", hello.detail);
+            log::info!("PDF-Kern geschützt gestartet in {ms} ms: {}", hello.detail);
         }
         set_status(Protection::Protected(hello.detail));
     } else {

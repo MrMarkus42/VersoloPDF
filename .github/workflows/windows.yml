@@ -49,6 +49,17 @@ jobs:
           VERSOLOPDF_ENGINE_EXE: ${{ github.workspace }}\target\release\versolopdf-engine.exe
         run: cargo test --locked --test engine -- --nocapture --test-threads=1
 
+      - name: PDF engine from a shared program folder (as installed)
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'installed'
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item target\release\versolopdf-engine.exe, vendor\pdfium\win-x64\bin\pdfium.dll $d
+          icacls $d /grant '*S-1-15-2-1:(OI)(CI)RX' | Out-Null
+          $env:VERSOLOPDF_ENGINE_EXE = Join-Path $d 'versolopdf-engine.exe'
+          $env:VERSOLOPDF_ENGINE_IN_PLACE = '1'
+          cargo test --locked --test engine -- --nocapture --test-threads=1
+
       - name: Start test of the program
         # Hosted runners may have no real desktop for the window.
         continue-on-error: true

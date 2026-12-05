@@ -1,6 +1,6 @@
 [package]
 name = "versolopdf"
-version = "1.5.1"
+version = "1.5.2"
 edition = "2024"
 rust-version = "1.95"
 description = "VersoloPDF - a free, open-source PDF viewer and editor"
@@ -48,7 +48,6 @@ skrifa = { version = "0.44",default-features = false, features = ["std"] }
 stringprep = "0.1"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff", "webp", "pnm", "tga", "ico"] }
 log = "0.4"
-env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 thiserror = "2"
 # Version already in Cargo.lock; search patterns in bookmark titles.
 regex = "=1.13.1"

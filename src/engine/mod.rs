@@ -20,3 +20,4 @@ pub use client::{
 };
 pub use host::{ENGINE_ARG, run_helper};
 pub use pdfium_lib::{PDFIUM_DIR_ENV, library_search_dirs, pdfium};
+pub use sandbox::engine_folder;

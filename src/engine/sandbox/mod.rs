@@ -89,6 +89,19 @@ impl Drop for Helper {
     }
 }
 
+/// The folder the helper is started from: on Windows the program folder of
+/// an installed copy or a copy of the helper; elsewhere not tracked.
+pub fn engine_folder() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        windows::engine_folder()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Starts `exe` as engine helper with the restrictions of this system.
 pub fn spawn(exe: &Path) -> std::io::Result<Helper> {
     #[cfg(windows)]

@@ -109,6 +109,11 @@ Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueNa
 Root: HKA; Subkey: "Software\Classes\.pdf"; ValueType: string; ValueName: ""; ValueData: "{#ProgId}"; Flags: uninsdeletevalue; Tasks: assocpdf
 
 [Run]
+; The protected PDF engine runs in an AppContainer, which may only read
+; folders shared with it. Program Files is shared with all AppContainers
+; (read and execute); a per-user program folder is shared the same way here,
+; so the program starts the engine in place and copies nothing at run time.
+Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /grant *S-1-15-2-1:(OI)(CI)RX"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,VersoloPDF}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]

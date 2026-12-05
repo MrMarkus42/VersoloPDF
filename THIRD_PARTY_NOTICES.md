@@ -7,7 +7,7 @@ PDFium, in the `licenses/` folder shipped next to the program.
 ## PDFium
 
 PDF rendering engine by Google and the PDFium authors, prebuilt by
-https://github.com/bblanchon/pdfium-binaries (release chromium/8152).
+https://github.com/bblanchon/pdfium-binaries (release chromium/8165).
 Licence: BSD-3-Clause and Apache-2.0; bundled third-party code
 (FreeType, libjpeg-turbo, OpenJPEG, LittleCMS, zlib, libpng, libtiff, ICU,
 Abseil, AGG 2.3, fast_float, simdutf, LLVM libc) under their respective

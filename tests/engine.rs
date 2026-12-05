@@ -31,6 +31,24 @@ fn documents_are_read_in_a_restricted_helper() {
     assert!(dark > 20, "text is drawn ({dark} dark pixels)");
 }
 
+/// Installed copies start the helper straight from the program folder,
+/// which the installer shares with the container: no copy in the user's
+/// folder. Run on Windows with VERSOLOPDF_ENGINE_IN_PLACE=1 and
+/// VERSOLOPDF_ENGINE_EXE in such a folder (see the Windows workflow).
+#[test]
+fn an_installed_helper_runs_from_the_program_folder() {
+    if std::env::var_os("VERSOLOPDF_ENGINE_IN_PLACE").is_none() {
+        return;
+    }
+    let _guard = common::lock();
+    let exe =
+        std::path::PathBuf::from(std::env::var_os("VERSOLOPDF_ENGINE_EXE").expect("VERSOLOPDF_ENGINE_EXE"));
+    let doc = versolopdf::Document::from_bytes(common::text_pdf(1), "a.pdf", None).unwrap();
+    assert_eq!(doc.page_count(), 1);
+    assert!(matches!(versolopdf::engine::protection(), Protection::Protected(_)));
+    assert_eq!(versolopdf::engine::engine_folder().as_deref(), exe.parent());
+}
+
 #[test]
 fn the_helper_cannot_reach_files_network_or_programs() {
     let _guard = common::lock();

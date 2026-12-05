@@ -1,0 +1,11 @@
+# Settings for `cargo audit` (scripts/check.sh). Every ignored advisory is
+# explained here and in the Prüfprotokoll of SECURITY.md; remove it once the
+# fix is old enough for the 14-day rule.
+[advisories]
+ignore = [
+    # curve25519-dalek 5.0.0, AVX-512 backend: only used by ed25519-dalek, a
+    # dev-dependency of the tests (not in the program), and the AVX-512
+    # backend is not built with a stable compiler. Fix 5.1.0 is from
+    # 2026-11-29 and allowed from 2026-12-13.
+    "RUSTSEC-2026-0620",
+]

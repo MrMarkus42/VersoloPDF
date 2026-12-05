@@ -262,11 +262,15 @@ impl VersoloPdfApp {
                             ));
                         frame.show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let title = RichText::new(tab.title());
+                                let full = tab.title();
+                                let short = short_title(&full, TAB_TITLE_MAX);
+                                let shortened = short != full;
+                                let title = RichText::new(short);
                                 let title = if selected { title.strong() } else { title };
                                 let label = ui.add(egui::Label::new(title).sense(egui::Sense::click()));
                                 let label = match tab.doc.path() {
                                     Some(p) => label.on_hover_text(p.display().to_string()),
+                                    None if shortened => label.on_hover_text(full.to_string()),
                                     None => label,
                                 };
                                 if label.clicked() {
@@ -574,4 +578,42 @@ fn start_new_window(paths: &[std::path::PathBuf]) -> std::io::Result<()> {
     }
     cmd.args(paths);
     cmd.spawn().map(drop)
+}
+
+/// Tab captions longer than this (in characters) are shortened.
+const TAB_TITLE_MAX: usize = 32;
+
+/// `title` shortened in the middle to `max` characters, so a very long file
+/// name cannot push the other tabs out of sight; start and end (with the
+/// file extension) stay readable.
+fn short_title(title: &str, max: usize) -> String {
+    let chars: Vec<char> = title.chars().collect();
+    if chars.len() <= max || max < 5 {
+        return title.to_string();
+    }
+    let tail = (max - 1) / 2;
+    let head = max - 1 - tail;
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+#[cfg(test)]
+mod short_title_tests {
+    use super::short_title;
+
+    #[test]
+    fn long_names_are_shortened_in_the_middle() {
+        assert_eq!(short_title("kurz.pdf", 32), "kurz.pdf");
+        let long = "Mietvertrag_Wohnung_Hauptstrasse_12_Nachtrag_Endfassung_2026.pdf";
+        let short = short_title(long, 32);
+        assert_eq!(short.chars().count(), 32);
+        assert!(short.starts_with("Mietvertrag_Woh"));
+        assert!(short.ends_with("_2026.pdf"));
+        assert!(short.contains('…'));
+        // Umlauts and other characters are not cut apart.
+        let umlauts = "Ä".repeat(50);
+        assert_eq!(short_title(&umlauts, 32).chars().count(), 32);
+    }
 }

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.2 – 2026-12-05
+
+* Windows: installed copies start the **protected PDF engine straight from
+  the program folder**. The installer shares that folder with the engine's
+  sandbox (read and execute, as Windows does for "Program Files"), so the
+  program no longer copies the engine into the user's folder and changes no
+  file rights at run time. Copies left there by earlier versions are removed.
+  This avoids a behaviour that virus scanners may find suspicious and saves
+  time when the first document is opened. The zip package keeps the old way
+* The log notes how long preparing and starting the PDF engine took
+* **Long file names no longer push the other tabs out of sight**: tab captions
+  are shortened in the middle (start and file extension stay visible); the
+  full name appears when the mouse rests on the tab
+* Updated components (each release at least 14 days old): PDFium
+  chromium/8165 and many libraries; an unused library was removed
+* New release check `scripts/check.sh`: secret scan, vulnerability scan of
+  the libraries, age and licences of the libraries, static analysis for
+  Windows, macOS and Linux, and all tests including hundreds of damaged PDFs
+
 ## 1.5.1 – 2026-11-22
 
 * Windows: **"In den Papierkorb werfen"** failed with "Das angegebene
