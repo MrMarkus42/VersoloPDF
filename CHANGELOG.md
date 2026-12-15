@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* **"Seiten einfügen"** now starts with the target "Vor" and "Erste" (before
+  the first page) instead of after the current page
+* "Seiten einfügen": **"Als Voreinstellung speichern"** keeps the chosen page
+  range and target, so the dialog opens with them from then on;
+  "Zurücksetzen" goes back to the standard. The chosen file is not stored
+
 ## 1.5.2 – 2026-12-05
 
 * Windows: installed copies start the **protected PDF engine straight from

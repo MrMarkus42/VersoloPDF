@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{AnnotStyle, StampPreset};
 use crate::ui::i18n::{Language, Strings};
-use crate::ui::pickers::{PresetStore, Unit};
+use crate::ui::pickers::{InsertDefaults, PresetStore, Unit};
 use crate::ui::tools::Tool;
 use crate::ui::view::{PageLayout, ZoomMode};
 
@@ -60,6 +60,8 @@ pub struct Settings {
     pub unit: Unit,
     /// Saved dialog settings (see [crate::ui::pickers::preset_combo]).
     pub presets: PresetStore,
+    /// Choice "Seiten einfügen" opens with.
+    pub insert_defaults: InsertDefaults,
 
     // --- "Einstellungen" dialog ---
     /// Allgemein: "Tab-Leiste verbergen, wenn nur ein Dokument geöffnet ist".
@@ -390,6 +392,7 @@ impl Default for Settings {
             highlight_fields: true,
             unit: Unit::Mm,
             presets: Vec::new(),
+            insert_defaults: InsertDefaults::default(),
             hide_single_tab: false,
             backstage_at_start: true,
             save_as_folder: SaveFolder::Last,

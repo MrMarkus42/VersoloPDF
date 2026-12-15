@@ -1769,6 +1769,73 @@ fn insert_pages_source_list() {
     assert_eq!(h.state().active_tab().unwrap().doc.page_count(), 5, "2 + 3 pages of the open document");
 }
 
+/// "Seiten einfügen" starts with "before the first page"; another choice can
+/// be stored as the default and taken back.
+#[test]
+fn insert_pages_default_choice() {
+    use versolopdf::ui::pickers::{InsertDefaults, TargetPage};
+    let _guard = common::lock();
+    let dir = tempfile::tempdir().unwrap();
+    let first = sample_file(&dir, 2);
+    let second = dir.path().join("Zweites.pdf");
+    std::fs::write(&second, common::text_pdf(3)).unwrap();
+    let mut h = harness(vec![first, second], false);
+    h.run_steps(10);
+    h.state_mut().set_active_tab(0);
+    h.run_steps(3);
+    let old_first = h.state().active_tab().unwrap().doc.page_text(0).unwrap().all_text();
+    let open = |h: &mut Harness<'static, VersoloPdfApp>| {
+        tab(h, "Dokumentaufbau");
+        h.get_by_label("Einfügen").click();
+        h.run_steps(3);
+        h.get_by_label("Seiten einfügen…").click();
+        h.run_steps(3);
+    };
+    open(&mut h);
+    h.run_steps(30);
+    save(&mut h, "les-05-insert-defaults");
+    h.get_by_label("Nach").click();
+    h.run_steps(2);
+    h.get_by_label("Letzte: 2").click();
+    h.run_steps(2);
+    assert_eq!(h.state().settings().insert_defaults, InsertDefaults::default(), "not stored by itself");
+    h.get_by_label("Als Voreinstellung speichern").click();
+    h.run_steps(2);
+    let stored = h.state().settings().insert_defaults.clone();
+    assert!(stored.target.after);
+    assert_eq!(stored.target.page, TargetPage::Last);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().dialog().is_none());
+
+    // The dialog opens with the stored choice: inserted at the end.
+    open(&mut h);
+    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    h.run_steps(3);
+    h.get_all_by_label("Zweites.pdf").last().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    let doc = &h.state().active_tab().unwrap().doc;
+    assert_eq!(doc.page_count(), 5);
+    assert_eq!(doc.page_text(0).unwrap().all_text(), old_first, "the old first page stays first");
+
+    // "Zurücksetzen": before the first page again.
+    open(&mut h);
+    h.get_by_label("Zurücksetzen").click();
+    h.run_steps(2);
+    assert_eq!(h.state().settings().insert_defaults, InsertDefaults::default());
+    h.get_by_role(egui::accesskit::Role::ComboBox).click();
+    h.run_steps(3);
+    h.get_all_by_label("Zweites.pdf").last().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(4);
+    let doc = &h.state().active_tab().unwrap().doc;
+    assert_eq!(doc.page_count(), 8);
+    assert_eq!(doc.page_text(3).unwrap().all_text(), old_first, "three pages were put in front");
+}
+
 #[test]
 fn review_tools_ui() {
     let _guard = common::lock();

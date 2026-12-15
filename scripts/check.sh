@@ -27,9 +27,11 @@ secret_scan() {
     return
   fi
   echo "(gitleaks not installed: searching for key and token patterns)"
+  # The line with the patterns themselves is in the history, too: left out.
   local hits
   hits=$(git log -p --all | grep -nE \
-    'BEGIN [A-Z ]*PRIVATE KEY|untrusted comment: minisign encrypted secret key|ghp_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]{10}|sk-[A-Za-z0-9]{32}' || true)
+    'BEGIN [A-Z ]*PRIVATE KEY|untrusted comment: minisign encrypted secret key|ghp_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{20}|AKIA[0-9A-Z]{16}|xox[abp]-[A-Za-z0-9-]{10}|sk-[A-Za-z0-9]{32}' \
+    | grep -vF 'ghp_[A-Za-z0-9]{30}|github_pat_[' || true)
   local files
   files=$(git ls-files | grep -iE '\.(key|pem|p12|pfx)$|(^|/)\.env$|id_rsa|id_ed25519' || true)
   if [ -n "$hits$files" ]; then

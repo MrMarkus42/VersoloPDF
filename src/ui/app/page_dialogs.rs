@@ -21,8 +21,8 @@ use crate::pdf_edit::RgbaImage;
 use crate::ui::i18n::Language;
 use crate::ui::icons::Icon;
 use crate::ui::pickers::{
-    PageRange, PresetAction, RangeMode, Target, TargetPage, Unit, length, preset_combo, section, segmented,
-    unit_combo, unit_combo_right,
+    PageRange, PresetAction, RangeMode, Target, TargetPage, Unit, insert_defaults_buttons, length,
+    preset_combo, section, segmented, unit_combo, unit_combo_right,
 };
 use crate::ui::widgets::{icon_button, small_button};
 
@@ -808,8 +808,8 @@ impl VersoloPdfApp {
             Cmd::InsertFromFile => PageDialog::Insert {
                 source: None,
                 pages: 0,
-                range: PageRange::all(),
-                target: Target::after_current(),
+                range: self.settings.insert_defaults.range.clone(),
+                target: self.settings.insert_defaults.target,
                 error: None,
             },
             Cmd::InsertBlank => {
@@ -1074,6 +1074,7 @@ impl VersoloPdfApp {
                 });
                 range.ui(ui, de, *pages, 0, &[RangeMode::All, RangeMode::Custom]);
                 target.ui(ui, de, n, cur);
+                insert_defaults_buttons(ui, de, range, target, &mut self.settings.insert_defaults);
                 let selection = range.resolve(*pages, 0);
                 let (ok, cancel, _) = footer(ui, de, source.is_some() && selection.is_some(), false, "OK");
                 if ok && let (Some(s), Some(sel)) = (source.clone(), selection) {

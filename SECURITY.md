@@ -93,6 +93,18 @@ VersoloPDF opens files from untrusted sources, so it is built defensively:
 Vor jedem Release läuft `scripts/check.sh` auf dem Linux-Entwicklungsrechner,
 dazu die Tests unter Windows und macOS auf GitHub Actions.
 
+### Nachprüfung nach dem Release 1.5.2 (2026-12-15)
+
+* RUSTSEC-2026-0675 (ecdsa 0.17.0, gemeldet am 9.12.2026, Schweregrad hoch):
+  Beim Signieren mit der Kurve P-521 kann der private Schlüssel bekannt
+  werden. **VersoloPDF ist nicht betroffen:** Es verwendet nur P-256 und
+  P-384, die in der Meldung ausdrücklich als nicht betroffen genannt sind;
+  P-521 ist nicht enthalten. Die Korrektur 0.17.1 ist vom 9.12.2026 und nach
+  der 14-Tage-Regel ab dem 23.12.2026 erlaubt. Sie kommt mit dem nächsten
+  Release. Bis dahin meldet `scripts/check.sh` diesen Punkt als offen.
+* Die Geheimnissuche in `scripts/check.sh` fand ihr eigenes Suchmuster in der
+  Git-Historie (Fehlalarm). Behoben, keine echten Funde.
+
 ### 1.5.2 (2026-12-05)
 
 | Prüfung | Werkzeug | Ergebnis |

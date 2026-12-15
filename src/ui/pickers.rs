@@ -314,6 +314,69 @@ impl Target {
 }
 
 // ---------------------------------------------------------------------------
+// "Seiten einfügen": the choice the dialog starts with
+
+/// Page range and target "Seiten einfügen" opens with. Without a stored
+/// choice: all pages, before the first page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InsertDefaults {
+    pub range: PageRange,
+    pub target: Target,
+}
+
+impl Default for InsertDefaults {
+    fn default() -> Self {
+        Self { range: PageRange::all(), target: Target { after: false, page: TargetPage::First, custom: 1 } }
+    }
+}
+
+/// "Als Voreinstellung speichern" and "Zurücksetzen" for "Seiten einfügen".
+pub fn insert_defaults_buttons(
+    ui: &mut Ui,
+    de: bool,
+    range: &mut PageRange,
+    target: &mut Target,
+    stored: &mut InsertDefaults,
+) {
+    let chosen = InsertDefaults { range: range.clone(), target: *target };
+    let standard = InsertDefaults::default();
+    ui.horizontal(|ui| {
+        let save = egui::Button::new(if de { "Als Voreinstellung speichern" } else { "Save as default" });
+        if ui
+            .add_enabled(chosen != *stored, save)
+            .on_hover_text(if de {
+                "Der Dialog öffnet sich künftig mit dieser Auswahl"
+            } else {
+                "The dialog will open with this choice from now on"
+            })
+            .on_disabled_hover_text(if de {
+                "Diese Auswahl ist die Voreinstellung"
+            } else {
+                "This choice is the default"
+            })
+            .clicked()
+        {
+            *stored = chosen.clone();
+        }
+        let reset = egui::Button::new(if de { "Zurücksetzen" } else { "Reset" });
+        if ui
+            .add_enabled(chosen != standard || *stored != standard, reset)
+            .on_hover_text(if de {
+                "Gespeicherte Voreinstellung löschen: alle Seiten, vor der ersten Seite"
+            } else {
+                "Delete the saved default: all pages, before the first page"
+            })
+            .clicked()
+        {
+            *range = standard.range.clone();
+            *target = standard.target;
+            *stored = standard;
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Units
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -543,6 +606,23 @@ mod tests {
         let t = Target { after: false, page: TargetPage::Custom, custom: 99 };
         assert_eq!(t.insert_index(10, 4), 9);
         assert_eq!(Target::default().insert_index(0, 0), 0);
+    }
+
+    #[test]
+    fn insert_defaults_start_before_the_first_page() {
+        let d = InsertDefaults::default();
+        assert_eq!(d.target.insert_index(10, 4), 0);
+        assert_eq!(d.range, PageRange::all());
+        // Stored choices survive; missing parts fall back to the standard.
+        let own = InsertDefaults {
+            range: PageRange { mode: RangeMode::Custom, text: "2-".into(), subset: Subset::Odd },
+            target: Target { after: true, page: TargetPage::Custom, custom: 7 },
+        };
+        let text = ron::to_string(&own).unwrap();
+        assert_eq!(ron::from_str::<InsertDefaults>(&text).unwrap(), own);
+        assert_eq!(ron::from_str::<InsertDefaults>("()").unwrap(), d);
+        // A page number beyond the end means the last page.
+        assert_eq!(own.target.insert_index(3, 0), 3);
     }
 
     #[test]
