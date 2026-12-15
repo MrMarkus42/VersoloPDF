@@ -125,6 +125,13 @@ Anmerkungen:
   P-521 ist nicht enthalten. Die Korrektur 0.17.1 ist vom 9.12.2026 und nach
   der 14-Tage-Regel ab dem 23.12.2026 erlaubt. Bis dahin in
   `.cargo/audit.toml` begründet ausgenommen.
+* Korrektur zum Protokoll 1.5.2: Unter Windows schlug der Oberflächentest
+  `print_dialog_warns_about_cut_pages` fehl. Der Ablauf auf GitHub meldete
+  trotzdem Erfolg, weil Fehler in diesem Schritt ignoriert wurden. Ursache
+  ist der Test, nicht das Programm: Er erwartete A4, verwendet aber das
+  Papier des Standarddruckers, auf dem GitHub-Rechner offenbar US Letter. Der Test ist
+  jetzt vom Drucker unabhängig, und Fehler in diesem Schritt werden nicht
+  mehr ignoriert.
 * Die Geheimnissuche in `scripts/check.sh` fand ihr eigenes Suchmuster in der
   Git-Historie (Fehlalarm). Behoben, keine echten Funde.
 
@@ -138,7 +145,7 @@ Anmerkungen:
 | Lizenzen | `scripts/check-licenses.py` | bestanden |
 | Statische Analyse | `cargo clippy` für Linux, Windows, macOS | bestanden, keine Warnungen |
 | Tests mit beschädigten und manipulierten PDFs | `tests/robustness.rs`, `tests/engine.rs` | bestanden |
-| Tests unter Windows und macOS | GitHub Actions | bestanden (Windows mit Kern im Programmordner, macOS) |
+| Tests unter Windows und macOS | GitHub Actions | bestanden bis auf einen Oberflächentest unter Windows (siehe Nachprüfung) |
 
 Anmerkungen zu `cargo audit`:
 

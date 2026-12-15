@@ -77,5 +77,4 @@ jobs:
           grep -q "PDF-Kern geschützt gestartet: Windows AppContainer" "$logs"/*.log
 
       - name: Interface tests
-        continue-on-error: true
         run: cargo test --locked --test ui

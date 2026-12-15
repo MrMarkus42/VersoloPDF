@@ -1689,14 +1689,16 @@ fn print_dialog_warns_about_cut_pages() {
     h.run_steps(8);
     {
         let doc = &mut h.state_mut().active_tab_mut().unwrap().doc;
-        doc.insert_blank_page(0, 612.0, 792.0).unwrap(); // US Letter
+        // Larger than A3: the paper comes from the computer's default printer
+        // (A4 or US Letter), and the page must not fit on either.
+        doc.insert_blank_page(0, 900.0, 1300.0).unwrap();
         doc.delete_pages(&[1]).unwrap();
     }
     h.run_steps(3);
     let ctx = h.ctx.clone();
     h.state_mut().run(&ctx, Cmd::Print);
     h.run_steps(8);
-    save(&mut h, "print-letter-on-a4");
+    save(&mut h, "print-cut-page");
     let shrink = h.get_by_label("Auf Druckbereich reduzieren");
     shrink.click();
     h.run_steps(8);
