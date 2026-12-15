@@ -93,6 +93,29 @@ VersoloPDF opens files from untrusted sources, so it is built defensively:
 Vor jedem Release läuft `scripts/check.sh` auf dem Linux-Entwicklungsrechner,
 dazu die Tests unter Windows und macOS auf GitHub Actions.
 
+### 1.5.3 (2026-12-15)
+
+| Prüfung | Werkzeug | Ergebnis |
+| --- | --- | --- |
+| Geheimnisse in der Git-Historie | Mustersuche in `scripts/check.sh` (gitleaks nicht installiert) | bestanden |
+| Schwachstellen der Bibliotheken | `cargo audit` | bestanden, siehe Anmerkungen |
+| Alter der Bibliotheken (mindestens 14 Tage) | `scripts/check-release-age.py` | bestanden |
+| Lizenzen | `scripts/check-licenses.py` | bestanden |
+| Statische Analyse | `cargo clippy` für Linux, Windows, macOS | bestanden |
+| Tests mit beschädigten und manipulierten PDFs | `tests/robustness.rs`, `tests/engine.rs` | bestanden |
+| Tests unter Windows und macOS | GitHub Actions | läuft |
+
+Anmerkungen:
+
+* RUSTSEC-2026-0675 (ecdsa) ist begründet ausgenommen, siehe Nachprüfung.
+  Wechsel auf 0.17.1 ab dem 23.12.2026.
+* RUSTSEC-2026-0620 (curve25519-dalek) ist mit 5.1.0 behoben, die Ausnahme
+  ist entfernt.
+* pin-project-lite bleibt bei 0.2.17; 0.2.19 ist ab dem 16.12.2026 erlaubt
+  (siehe Anmerkung zu 1.5.2).
+* Nicht mehr gepflegt: chrono, zbus_names, zvariant, zvariant_derive
+  (unverändert, siehe 1.5.2).
+
 ### Nachprüfung nach dem Release 1.5.2 (2026-12-15)
 
 * RUSTSEC-2026-0675 (ecdsa 0.17.0, gemeldet am 9.12.2026, Schweregrad hoch):
@@ -100,8 +123,8 @@ dazu die Tests unter Windows und macOS auf GitHub Actions.
   werden. **VersoloPDF ist nicht betroffen:** Es verwendet nur P-256 und
   P-384, die in der Meldung ausdrücklich als nicht betroffen genannt sind;
   P-521 ist nicht enthalten. Die Korrektur 0.17.1 ist vom 9.12.2026 und nach
-  der 14-Tage-Regel ab dem 23.12.2026 erlaubt. Sie kommt mit dem nächsten
-  Release. Bis dahin meldet `scripts/check.sh` diesen Punkt als offen.
+  der 14-Tage-Regel ab dem 23.12.2026 erlaubt. Bis dahin in
+  `.cargo/audit.toml` begründet ausgenommen.
 * Die Geheimnissuche in `scripts/check.sh` fand ihr eigenes Suchmuster in der
   Git-Historie (Fehlalarm). Behoben, keine echten Funde.
 

@@ -9,16 +9,16 @@ set -euo pipefail
 
 # Keep this current (security fixes in the PDF parser): the newest release
 # that is at least 14 days old. Checksums from the GitHub release digests.
-RELEASE="chromium/8165"
+RELEASE="chromium/8193"
 # (also runs with the old bash 3 of macOS: no associative arrays)
 sha256_of_platform() {
   case "$1" in
-    linux-x64) echo ba7865e16c0271daab75256790be06c26272190afe6e2a70eae0bb39bb99089c ;;
-    linux-arm64) echo 338f5dcc907a20331812ae8ab01b16ff18966f4a247d790c8ad8fb49029d768b ;;
-    win-x64) echo ca7338ae7779b8b1b82f4580305c4d762d214f8df1d54b47647fe3cc75989ded ;;
-    win-arm64) echo d65e405c59cffe6fe36c0935b90d40ddf3ce75ef284f3168a28dcf00d0388131 ;;
-    mac-arm64) echo 112e74d717f3e0310273b70f3c8780e8a61ff11b34834124465c8305c841d350 ;;
-    mac-x64) echo 07285915b564e46a432a9909dbc1f15892885ca6489e3faeefc70dee77ed371a ;;
+    linux-x64) echo 36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3 ;;
+    linux-arm64) echo b1277515589da87eff56325f56cbd2cf1c7e5a0cf9ab5ef82af46f3690d36792 ;;
+    win-x64) echo 7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f ;;
+    win-arm64) echo dc7a249524db527c22bf31158e9ff02374396ed2da6783d85dae7073e92d198e ;;
+    mac-arm64) echo c300f2e27aa33b08d68ca0170491a0d99197eea932f63b817d57745d0ab22ca0 ;;
+    mac-x64) echo 01d8ffa1fb48a26ce0a397a10f2e2190be2dafeac66342521e57c9752a4e7cf0 ;;
   esac
 }
 sha256_of_file() {

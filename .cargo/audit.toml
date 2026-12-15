@@ -3,9 +3,8 @@
 # fix is old enough for the 14-day rule.
 [advisories]
 ignore = [
-    # curve25519-dalek 5.0.0, AVX-512 backend: only used by ed25519-dalek, a
-    # dev-dependency of the tests (not in the program), and the AVX-512
-    # backend is not built with a stable compiler. Fix 5.1.0 is from
-    # 2026-11-29 and allowed from 2026-12-13.
-    "RUSTSEC-2026-0620",
+    # ecdsa 0.17.0, signing with curve P-521: VersoloPDF uses P-256 and P-384
+    # only, which the advisory names as not affected; P-521 is not built in.
+    # Fix 0.17.1 is from 2026-12-09 and allowed from 2026-12-23.
+    "RUSTSEC-2026-0675",
 ]

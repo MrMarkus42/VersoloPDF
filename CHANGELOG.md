@@ -1,12 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.5.3 – 2026-12-15
 
 * **"Seiten einfügen"** now starts with the target "Vor" and "Erste" (before
   the first page) instead of after the current page
 * "Seiten einfügen": **"Als Voreinstellung speichern"** keeps the chosen page
   range and target, so the dialog opens with them from then on;
   "Zurücksetzen" goes back to the standard. The chosen file is not stored
+* Updated components (each release at least 14 days old): PDFium
+  chromium/8193 and several libraries
 
 ## 1.5.2 – 2026-12-05
 
