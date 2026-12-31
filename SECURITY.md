@@ -93,6 +93,41 @@ VersoloPDF opens files from untrusted sources, so it is built defensively:
 Vor jedem Release läuft `scripts/check.sh` auf dem Linux-Entwicklungsrechner,
 dazu die Tests unter Windows und macOS auf GitHub Actions.
 
+### 1.5.4 (2026-12-31)
+
+| Prüfung | Werkzeug | Ergebnis |
+| --- | --- | --- |
+| Geheimnisse in der Git-Historie | Mustersuche in `scripts/check.sh` (gitleaks nicht installiert) | bestanden |
+| Schwachstellen der Bibliotheken | `cargo audit` | bestanden, siehe Anmerkungen |
+| Alter der Bibliotheken (mindestens 14 Tage) | `scripts/check-release-age.py` | bestanden |
+| Lizenzen | `scripts/check-licenses.py` | bestanden |
+| Statische Analyse | `cargo clippy` für Linux, Windows, macOS | bestanden |
+| Tests mit beschädigten und manipulierten PDFs | `tests/robustness.rs`, `tests/engine.rs` | bestanden |
+| Tests unter Windows und macOS | GitHub Actions | steht noch aus (vor der Veröffentlichung) |
+
+Anmerkungen:
+
+* CVE-2026-153142 (PDFium, Pufferüberlauf beim Zeichnen von Schriftzeichen,
+  Schweregrad hoch, gemeldet am 15.12.2026): PDFium chromium/8193 in
+  Version 1.5.3 enthält die Korrektur nicht (Quellcode von
+  `CFX_Face::RenderGlyph` verglichen). Behoben mit chromium/8206 vom
+  9.12.2026. Ob der Fehler über eine PDF-Datei in VersoloPDF auslösbar ist,
+  wurde nicht untersucht; vorsorglich wird davon ausgegangen. Der
+  abgeschottete PDF-Kern begrenzt die Folgen.
+* RUSTSEC-2026-0675 (ecdsa) ist mit 0.17.1 behoben, die Ausnahme ist entfernt.
+* RUSTSEC-2026-0724, -0740 (zbus) und -0741 (zvariant), Schweregrad mittel:
+  Nachrichten über D-Bus können ein Programm vom D-Bus trennen, zum Absturz
+  bringen oder viel Speicher belegen. Beide Bibliotheken sind nur in der
+  Linux-Fassung enthalten, nicht in den Paketen für Windows und macOS. Die
+  Korrekturen 5.19.2 und 5.15.2 sind vom 29.12.2026 und nach der
+  14-Tage-Regel ab dem 12.1.2027 erlaubt. Bis dahin in `.cargo/audit.toml`
+  begründet ausgenommen.
+* Die zurückgezogenen Versionen von pin-project-lite und serde sind ersetzt.
+* moxcms bleibt bei 0.8.1, weil 0.8.2 eine zu neue Bibliothek (pxfm 0.2.5)
+  verlangt.
+* Nicht mehr gepflegt: chrono, zbus_names, zvariant, zvariant_derive
+  (unverändert, siehe 1.5.2).
+
 ### 1.5.3 (2026-12-15)
 
 | Prüfung | Werkzeug | Ergebnis |

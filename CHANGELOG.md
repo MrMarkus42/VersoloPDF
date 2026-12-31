@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.4 – 2026-12-31
+
+* **Security update of the PDF engine**: PDFium chromium/8206 fixes a buffer
+  overflow when drawing characters (CVE-2026-153142)
+* Updated libraries (each release at least 14 days old), among them the
+  library for digital signatures (ecdsa 0.17.1)
+
 ## 1.5.3 – 2026-12-15
 
 * **"Seiten einfügen"** now starts with the target "Vor" and "Erste" (before
