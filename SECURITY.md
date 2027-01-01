@@ -115,13 +115,14 @@ Anmerkungen:
   wurde nicht untersucht; vorsorglich wird davon ausgegangen. Der
   abgeschottete PDF-Kern begrenzt die Folgen.
 * RUSTSEC-2026-0675 (ecdsa) ist mit 0.17.1 behoben, die Ausnahme ist entfernt.
-* RUSTSEC-2026-0724, -0740 (zbus) und -0741 (zvariant), Schweregrad mittel:
-  Nachrichten über D-Bus können ein Programm vom D-Bus trennen, zum Absturz
-  bringen oder viel Speicher belegen. Beide Bibliotheken sind nur in der
-  Linux-Fassung enthalten, nicht in den Paketen für Windows und macOS. Die
-  Korrekturen 5.19.2 und 5.15.2 sind vom 29.12.2026 und nach der
-  14-Tage-Regel ab dem 12.1.2027 erlaubt. Bis dahin in `.cargo/audit.toml`
-  begründet ausgenommen.
+* RUSTSEC-2026-0724, -0740, -0752 (zbus) und -0741 (zvariant), Schweregrad
+  mittel: Nachrichten über D-Bus können ein Programm vom D-Bus trennen, zum
+  Absturz bringen, blockieren oder viel Speicher belegen. Beide Bibliotheken
+  sind nur in der Linux-Fassung enthalten, nicht in den Paketen für Windows
+  und macOS. Die Korrekturen sind nach der 14-Tage-Regel erst später erlaubt:
+  zvariant 5.15.2 (29.12.2026) ab dem 12.1.2027, zbus 5.19.3 (31.12.2026) ab
+  dem 14.1.2027. Bis dahin in `.cargo/audit.toml` begründet ausgenommen.
+  -0752 wurde erst am Tag der Veröffentlichung gefunden.
 * Die zurückgezogenen Versionen von pin-project-lite und serde sind ersetzt.
 * moxcms bleibt bei 0.8.1, weil 0.8.2 eine zu neue Bibliothek (pxfm 0.2.5)
   verlangt.

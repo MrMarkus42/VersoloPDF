@@ -5,8 +5,10 @@
 ignore = [
     # zbus 5.19.0 and zvariant 5.15.1 (D-Bus: screen reader support and file
     # dialogs), in the Linux build only, not in the Windows and macOS packages.
-    # Fixes 5.19.2 and 5.15.2 are from 2026-12-29 and allowed from 2027-01-12.
+    # Fixes: zvariant 5.15.2 (2026-12-29) is allowed from 2027-01-12, zbus
+    # 5.19.3 (2026-12-31), which covers all three zbus advisories, from 2027-01-14.
     "RUSTSEC-2026-0724",
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
+    "RUSTSEC-2026-0752",
 ]
