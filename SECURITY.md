@@ -93,7 +93,7 @@ VersoloPDF opens files from untrusted sources, so it is built defensively:
 Vor jedem Release läuft `scripts/check.sh` auf dem Linux-Entwicklungsrechner,
 dazu die Tests unter Windows und macOS auf GitHub Actions.
 
-### 1.5.4 (2026-12-31)
+### 1.5.4 (2027-01-01)
 
 | Prüfung | Werkzeug | Ergebnis |
 | --- | --- | --- |

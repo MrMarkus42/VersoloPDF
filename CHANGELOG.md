@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.4 – 2026-12-31
+## 1.5.4 – 2027-01-01
 
 * **Security update of the PDF engine**: PDFium chromium/8206 fixes a buffer
   overflow when drawing characters (CVE-2026-153142)
