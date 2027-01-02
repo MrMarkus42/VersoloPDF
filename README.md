@@ -72,15 +72,18 @@ and run it. It installs VersoloPDF for you only (no administrator rights) or
 for all users, adds it to the start menu, can make it the program for PDF
 files and can be removed under *Settings › Apps*.
 
-**Without installing:** download `VersoloPDF-<version>-windows-x64.zip`,
+**Without installing:** download
+`VersoloPDF-<version>-windows-x64-portable.zip`,
 unpack it into a folder of your choice (e.g. `Documents\VersoloPDF`) and start
 `VersoloPDF.exe`.
 
 If the window stays black on older graphics cards, start VersoloPDF with
 `VersoloPDF.exe --opengl`. Which files open with VersoloPDF on a double click
-is chosen under *File › Settings › File association*. New versions are
-installed from *File › Settings › Updates*; VersoloPDF asks once whether it
-may look for them and only installs versions signed by the publisher.
+is chosen under *File › Settings › File association*. New versions are found
+under *File › Settings › Updates*: VersoloPDF asks once whether it may look for
+them, downloads the new installer, checks the publisher's signature and opens
+it. Versions up to 1.5.4 need the installer downloaded by hand once. The
+unpacked package only tells you about new versions.
 
 ## Installation (macOS)
 
@@ -183,7 +186,7 @@ Abstürzen, signierte Updates direkt aus GitHub.
 [neuesten Release](https://github.com/MrMarkus42/VersoloPDF/releases/latest)
 herunterladen und starten – wahlweise nur für Sie (ohne Administratorrechte)
 oder für alle Benutzer, auf Wunsch gleich als Programm für PDF-Dateien. Oder
-ohne Installation: `…-windows-x64.zip` in einen beliebigen Ordner entpacken und
+ohne Installation: `…-windows-x64-portable.zip` in einen beliebigen Ordner entpacken und
 `VersoloPDF.exe` starten. Welche Dateien sich per Doppelklick mit VersoloPDF
 öffnen, steht unter *Datei › Einstellungen › Dateizuordnung*.
 

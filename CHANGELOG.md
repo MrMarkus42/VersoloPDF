@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.5.5 – not released yet
+
+* **Windows: new versions are installed by the normal installer.** VersoloPDF
+  still looks for a new version and downloads it (only with your consent),
+  checks the publisher's signature and then opens the installer, visible for
+  you, and closes. It no longer unpacks packages, replaces its own program
+  files or starts a hidden second copy of itself
+* The step from 1.5.4 or older to this version has to be made once by hand:
+  download and run the installer
+* Windows: the download uses the system's own HTTP library instead of
+  starting `curl`
+* Windows: the **protected PDF engine always runs straight from the program
+  folder**, nothing is copied into the user's folder any more. Where the
+  program folder cannot be shared with the sandbox (e.g. on a USB stick
+  formatted with FAT), the engine runs unprotected inside the program;
+  Einstellungen › Sicherheit shows that
+* If the protected PDF engine cannot be started, VersoloPDF no longer tries
+  again for every document and preview
+* The package for use without installing is now called
+  `…-windows-x64-portable.zip`. It only tells you about new versions
+* The release installer is built and tested on GitHub's computers
+
 ## 1.5.4 – 2027-01-01
 
 * **Security update of the PDF engine**: PDFium chromium/8206 fixes a buffer

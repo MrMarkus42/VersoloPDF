@@ -31,8 +31,8 @@ fn main() -> eframe::Result {
     if std::env::args_os().nth(1).is_some_and(|a| a == versolopdf::engine::ENGINE_ARG) {
         std::process::exit(versolopdf::engine::run_helper());
     }
-    // "Neue Version": the installed program checks a downloaded update and
-    // puts it in place (possibly with administrator rights), then ends. No
+    // "Neue Version" on macOS: the installed program checks a downloaded
+    // update and puts it in place (possibly with administrator rights), then ends. No
     // window. See versolopdf::update::install_main.
     let args_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args_os.first().is_some_and(|a| a == versolopdf::update::INSTALL_ARG) {
@@ -43,10 +43,6 @@ fn main() -> eframe::Result {
     if args_os.first().is_some_and(|a| a == versolopdf::assoc::UNREGISTER_ARG) {
         versolopdf::assoc::unregister_all();
         std::process::exit(0);
-    }
-    // Leftovers of an earlier update (if the folder allows it).
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) {
-        versolopdf::update::remove_leftovers(&dir);
     }
     versolopdf::update::clean_old_downloads();
     // A moved portable copy: the file types this user gave it follow it.

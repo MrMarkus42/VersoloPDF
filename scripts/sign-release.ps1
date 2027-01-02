@@ -8,7 +8,7 @@
   2. Checks the checksums.
   3. Signs each file with the secret key on THIS PC (minisign asks for the
      password). The signed ("trusted") comment names system and version,
-     e.g. "versolopdf-windows 1.5.0", so a signature can't be used for
+     e.g. "versolopdf-windows-setup 1.5.5", so a signature can't be used for
      another file or version.
   4. Checks the signatures with keys\update-key.pub (the key built into the
      program).
@@ -33,9 +33,9 @@ if ((Get-Content $pub -Raw) -match 'NOT-CONFIGURED') { throw 'keys\update-key.pu
 
 # File and the signed comment the program expects (src/update.rs).
 $files = [ordered]@{
-    "VersoloPDF-$Version-windows-x64.zip"       = "versolopdf-windows $Version"
-    "VersoloPDF-$Version-macos.zip"             = "versolopdf-macos $Version"
-    "VersoloPDF-$Version-windows-x64-setup.exe" = "versolopdf-windows-setup $Version"
+    "VersoloPDF-$Version-windows-x64-setup.exe"    = "versolopdf-windows-setup $Version"
+    "VersoloPDF-$Version-windows-x64-portable.zip" = "versolopdf-windows-portable $Version"
+    "VersoloPDF-$Version-macos.zip"                = "versolopdf-macos $Version"
 }
 $work = Join-Path $env:TEMP "versolopdf-sign-$Version"
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

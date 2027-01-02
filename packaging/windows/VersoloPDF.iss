@@ -8,8 +8,11 @@
 ; * Registers VersoloPDF for PDF files and its own session files ("Öffnen
 ;   mit"). The task "assocpdf" also makes it the program for PDF files where
 ;   Windows allows that; Windows itself may still ask once.
-; * Updates later replace the files in the program folder (see src/update.rs);
-;   the uninstaller removes them too.
+; * Updates: VersoloPDF downloads the installer of the new version, checks its
+;   signature and starts it with /UPDATE=1 and /CURRENTUSER or /ALLUSERS (see
+;   src/update.rs). The licence and the options chosen at the first
+;   installation are then not asked again, and file associations stay as they
+;   are.
 
 #ifndef AppVersion
   #error AppVersion is missing (/DAppVersion=x.y.z)
@@ -78,6 +81,13 @@ english.AppDescription=Free PDF viewer and editor
 Name: "assocpdf"; Description: "{cm:AssocPdf}"; GroupDescription: "{cm:AssocGroup}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; Left behind by the updates of versions up to 1.5.4.
+Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\licenses\*.old"
+Type: files; Name: "{app}\licenses\pdfium\*.old"
+Type: files; Name: "{app}\update-old-files.txt"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -106,7 +116,7 @@ Root: HKA; Subkey: "Software\VersoloPDF\Capabilities\FileAssociations"; ValueTyp
 Root: HKA; Subkey: "Software\VersoloPDF\Capabilities\FileAssociations"; ValueType: string; ValueName: ".versolopdfsession"; ValueData: "{#SessionProgId}"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "VersoloPDF"; ValueData: "Software\VersoloPDF\Capabilities"; Flags: uninsdeletevalue
 ; Task: the program for PDF files (Windows keeps a choice the user made).
-Root: HKA; Subkey: "Software\Classes\.pdf"; ValueType: string; ValueName: ""; ValueData: "{#ProgId}"; Flags: uninsdeletevalue; Tasks: assocpdf
+Root: HKA; Subkey: "Software\Classes\.pdf"; ValueType: string; ValueName: ""; ValueData: "{#ProgId}"; Flags: uninsdeletevalue; Tasks: assocpdf; Check: not IsUpdate
 
 [Run]
 ; The protected PDF engine runs in an AppContainer, which may only read
@@ -122,7 +132,18 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,VersoloPDF}"; Flags
 Filename: "{app}\{#AppExe}"; Parameters: "--unregister-file-types"; Flags: runhidden waituntilterminated; RunOnceId: "UnregisterFileTypes"
 
 [UninstallDelete]
-; Left behind by updates (see src/update.rs).
+; Left behind by the updates of versions up to 1.5.4.
 Type: files; Name: "{app}\*.old"
 Type: files; Name: "{app}\update-old-files.txt"
 Type: filesandordirs; Name: "{app}\licenses"
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := IsUpdate and ((PageID = wpLicense) or (PageID = wpSelectTasks));
+end;

@@ -31,9 +31,8 @@ fn documents_are_read_in_a_restricted_helper() {
     assert!(dark > 20, "text is drawn ({dark} dark pixels)");
 }
 
-/// Installed copies start the helper straight from the program folder,
-/// which the installer shares with the container: no copy in the user's
-/// folder. Run on Windows with VERSOLOPDF_ENGINE_IN_PLACE=1 and
+/// The helper is started straight from the program folder, never from a copy
+/// in the user's folder. Run on Windows with VERSOLOPDF_ENGINE_IN_PLACE=1 and
 /// VERSOLOPDF_ENGINE_EXE in such a folder (see the Windows workflow).
 #[test]
 fn an_installed_helper_runs_from_the_program_folder() {
@@ -47,6 +46,32 @@ fn an_installed_helper_runs_from_the_program_folder() {
     assert_eq!(doc.page_count(), 1);
     assert!(matches!(versolopdf::engine::protection(), Protection::Protected(_)));
     assert_eq!(versolopdf::engine::engine_folder().as_deref(), exe.parent());
+}
+
+/// A helper that cannot be started is tried once, not for every document:
+/// documents still open, and the status says that the protection is off.
+#[test]
+fn a_helper_that_cannot_start_is_tried_only_once() {
+    let _guard = common::lock();
+    if !helper_mode() {
+        return;
+    }
+    let good = versolopdf::engine::current_helper().expect("helper");
+    let dir = tempfile::tempdir().unwrap();
+    let broken = dir.path().join("versolopdf-engine.exe");
+    versolopdf::engine::use_helper(broken.clone());
+    let open = || versolopdf::Document::from_bytes(common::text_pdf(1), "a.pdf", None).unwrap();
+    assert_eq!(open().page_count(), 1);
+    assert!(matches!(versolopdf::engine::protection(), Protection::Off(_)));
+    // Even a working helper in the same place is not tried any more.
+    std::fs::copy(&good, &broken).unwrap();
+    assert_eq!(open().page_count(), 1);
+    let after = versolopdf::engine::protection();
+    versolopdf::engine::use_helper(good);
+    assert!(matches!(after, Protection::Off(_)), "{after:?}");
+    // Chosen anew, the helper is used again.
+    assert_eq!(open().page_count(), 1);
+    assert!(matches!(versolopdf::engine::protection(), Protection::Protected(_)));
 }
 
 #[test]

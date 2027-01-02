@@ -8,12 +8,11 @@
 //! code, unknown fonts and extension DLLs.
 //!
 //! Windows only lets an AppContainer process load files that are shared
-//! with it. Installed copies run the helper straight from the program
-//! folder: Program Files is shared with all AppContainers, and the installer
-//! shares a per-user program folder the same way (read and execute only).
-//! Otherwise (the zip package) the program file and PDFium are copied into
-//! `%LOCALAPPDATA%\VersoloPDF\engine\<version>` and that folder is shared
-//! with the container.
+//! with it. The helper always runs straight from the program folder, never
+//! from a copy: Program Files is shared with all AppContainers, and the
+//! installer shares a per-user program folder the same way (read and execute
+//! only). For an unpacked package VersoloPDF shares exactly the two files
+//! the helper needs, once.
 
 #![allow(unsafe_code)]
 
@@ -35,9 +34,8 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, FreeSid, GetTokenInformation, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY,
-    TokenIsAppContainer,
+    ACL, DACL_SECURITY_INFORMATION, FreeSid, GetTokenInformation, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, TOKEN_QUERY, TokenIsAppContainer,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
 use windows_sys::Win32::System::JobObjects::{
@@ -130,9 +128,9 @@ fn container_sid() -> std::io::Result<Sid> {
     Ok(Sid(sid))
 }
 
-/// Shares `dir` (and what is in it) with the container: read and execute.
-fn share_with(dir: &Path, sid: &Sid) -> std::io::Result<()> {
-    let path = wide(dir.as_os_str());
+/// Shares `file` with the container: read and execute.
+fn share_with(file: &Path, sid: &Sid) -> std::io::Result<()> {
+    let path = wide(file.as_os_str());
     let mut old: *mut ACL = std::ptr::null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     // SAFETY: out pointers; the descriptor is freed below.
@@ -154,7 +152,7 @@ fn share_with(dir: &Path, sid: &Sid) -> std::io::Result<()> {
     let access = EXPLICIT_ACCESS_W {
         grfAccessPermissions: GENERIC_READ | GENERIC_EXECUTE,
         grfAccessMode: GRANT_ACCESS,
-        grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        grfInheritance: NO_INHERITANCE,
         Trustee: TRUSTEE_W {
             pMultipleTrustee: std::ptr::null_mut(),
             MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
@@ -252,67 +250,32 @@ fn container_may_run(file: &Path, sid: &Sid) -> bool {
     allowed
 }
 
-/// The program folder, when the container may already run the helper and
-/// PDFium there (installed copies).
-fn installed_dir(exe: &Path, sid: &Sid) -> Option<PathBuf> {
-    let named = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("versolopdf-engine.exe"));
-    let dir = exe.parent()?;
+/// Makes sure that the container may run the helper `exe` and the PDFium
+/// next to it, where they are.
+fn share_files(exe: &Path, sid: &Sid) -> std::io::Result<PathBuf> {
+    let dir = exe.parent().ok_or_else(|| std::io::Error::other("no program folder"))?;
     let library = dir.join("pdfium.dll");
-    (named && library.is_file() && container_may_run(exe, sid) && container_may_run(&library, sid))
-        .then(|| dir.to_path_buf())
+    for file in [exe, library.as_path()] {
+        if !file.is_file() {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            return Err(std::io::Error::other(format!("{name} fehlt im Programmordner")));
+        }
+        if !container_may_run(file, sid) {
+            share_with(file, sid)?;
+        }
+    }
+    Ok(dir.to_path_buf())
 }
 
-/// The folder the container may read: the program folder of an installed
-/// copy, otherwise program file and PDFium copied once per version.
-fn engine_dir(exe: &Path, sid: &Sid) -> std::io::Result<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .ok_or_else(|| std::io::Error::other("LOCALAPPDATA not set"))?
-        .join("VersoloPDF")
-        .join("engine");
-    if let Some(dir) = installed_dir(exe, sid) {
-        // Copies made by earlier versions are no longer needed (a copy still
-        // in use by another running version stays until next time).
-        if base.is_dir() {
-            std::fs::remove_dir_all(&base).ok();
+/// Versions up to 1.5.4 ran the helper from copies in the user's folder;
+/// they are no longer needed.
+fn remove_old_copies() {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let copies = PathBuf::from(local).join("VersoloPDF").join("engine");
+        if copies.is_dir() {
+            std::fs::remove_dir_all(&copies).ok();
         }
-        return Ok(dir);
     }
-    let meta = std::fs::metadata(exe)?;
-    let stamp = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    let name = format!("{}-{}-{stamp}", env!("CARGO_PKG_VERSION"), meta.len());
-    let dir = base.join(&name);
-    let library = super::super::pdfium_lib::library_search_dirs()
-        .into_iter()
-        .map(|d| pdfium_render::prelude::Pdfium::pdfium_platform_library_name_at_path(&d))
-        .find(|p| p.is_file())
-        .ok_or_else(|| std::io::Error::other("PDFium not found"))?;
-    let target_exe = dir.join("versolopdf-engine.exe");
-    let target_lib = dir.join("pdfium.dll");
-    if !(target_exe.is_file() && target_lib.is_file()) {
-        std::fs::create_dir_all(&dir)?;
-        share_with(&dir, sid)?;
-        for (from, to) in [(exe, &target_exe), (library.as_path(), &target_lib)] {
-            let part = to.with_extension("part");
-            std::fs::copy(from, &part)?;
-            std::fs::rename(&part, to)?;
-        }
-        // Copies of earlier versions are no longer needed.
-        if let Ok(entries) = std::fs::read_dir(&base) {
-            for entry in entries.flatten() {
-                if entry.file_name() != name.as_str() {
-                    std::fs::remove_dir_all(entry.path()).ok();
-                }
-            }
-        }
-    } else {
-        share_with(&dir, sid)?;
-    }
-    Ok(dir)
 }
 
 struct WinProcess {
@@ -462,10 +425,9 @@ fn prepared(exe: &Path) -> std::io::Result<&'static Prepared> {
     }
     let started = std::time::Instant::now();
     let sid = container_sid()?;
-    let dir = engine_dir(exe, &sid)?;
-    let place =
-        if exe.parent() == Some(dir.as_path()) { "Programmordner" } else { "Kopie im Benutzerordner" };
-    log::info!("PDF-Kern vorbereitet ({place}) in {} ms", started.elapsed().as_millis());
+    let dir = share_files(exe, &sid)?;
+    remove_old_copies();
+    log::info!("PDF-Kern vorbereitet (Programmordner) in {} ms", started.elapsed().as_millis());
     let p: &'static Prepared = Box::leak(Box::new(Prepared { sid, dir }));
     *slot = Some(p);
     Ok(p)
@@ -473,8 +435,7 @@ fn prepared(exe: &Path) -> std::io::Result<&'static Prepared> {
 
 pub fn spawn(exe: &Path) -> std::io::Result<Helper> {
     let prepared = prepared(exe)?;
-    let (sid, dir) = (&prepared.sid, &prepared.dir);
-    let program = dir.join("versolopdf-engine.exe");
+    let sid = &prepared.sid;
     let (child_in, mut parent_out) = pipe()?;
     let (mut parent_in, child_out) = pipe()?;
     // SAFETY: the program's ends must not be inherited.
@@ -549,10 +510,14 @@ pub fn spawn(exe: &Path) -> std::io::Result<Helper> {
         info.StartupInfo.hStdError = std::ptr::null_mut();
         info.lpAttributeList = list;
 
-        let application = wide(program.as_os_str());
+        let application = wide(exe.as_os_str());
         let mut command: Vec<u16> =
-            wide(OsStr::new(&format!("\"{}\" {}", program.display(), super::super::host::ENGINE_ARG)));
-        let cwd = wide(dir.as_os_str());
+            wide(OsStr::new(&format!("\"{}\" {}", exe.display(), super::super::host::ENGINE_ARG)));
+        // A folder every container may read (the program folder itself may not
+        // be shared, only the two files).
+        let system =
+            std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let cwd = wide(system.join("System32").as_os_str());
         let mut process: PROCESS_INFORMATION = std::mem::zeroed();
         let created = CreateProcessW(
             application.as_ptr(),

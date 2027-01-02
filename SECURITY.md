@@ -46,20 +46,29 @@ VersoloPDF opens files from untrusted sources, so it is built defensively:
   (`keys/update-key.pub`), never read from a file or setting; the secret key
   is password-protected and never leaves the developer's own computer (not on
   GitHub, not in CI, not in a cloud folder). The signed comment names system
-  and version (`versolopdf-windows 1.5.0`), and only a version newer than the
+  and version (`versolopdf-windows-setup 1.5.5`), and only a version newer than the
   running one is accepted, so an older or foreign package cannot be passed off
   as the new one. Packages are downloaded into a private folder of the user
   (`%LOCALAPPDATA%\VersoloPDF\updates`, `~/Library/Caches/VersoloPDF/updates`)
-  and checked; then the **installed** program – never the downloaded one –
-  installs the update: it opens the package so that nobody can change it,
-  checks the signature again with its own built-in key, unpacks it into a
-  folder next to the program folder (with the same protection) and replaces
-  the program files. Only this step runs with administrator rights, and only
-  where the program folder is protected (installation for all users); the new
-  version is started without them. Nothing goes to the network before the user
-  agreed once, and then only the project's release list is asked for.
-  Versions up to 1.4 used an ECDSA P-256 signature (`.sig`); 1.5.0 carries both
-  so that they can still update.
+  and checked.
+  * Windows: the package is the normal installer. VersoloPDF locks the file
+    against changes, checks the signature again, starts the installer visibly
+    and closes; the installer inherits the lock and keeps it while it runs.
+    Only the installer replaces program files, with administrator rights only
+    for an installation for all users. VersoloPDF starts no other programs
+    for an update and uses the system's HTTP library (WinHTTP, HTTPS only).
+    The package for use without installing is never updated by the program.
+    The Windows files carry no Authenticode signature, so Windows and
+    protection software do not know the publisher.
+  * macOS: the **installed** program, never the downloaded one, installs the
+    update: it opens the package so that nobody can change it, checks the
+    signature again with its own built-in key, unpacks it into a folder next
+    to the app and replaces the app, with administrator rights only where the
+    folder is protected.
+
+  Nothing goes to the network before the user agreed once, and then only the
+  project's release list is asked for. Versions up to 1.4 used an ECDSA P-256
+  signature (`.sig`); only the macOS package still carries it.
 * **File association** – VersoloPDF registers itself for PDF and session files
   only when the user asks for it (installer option or *Einstellungen ›
   Dateizuordnung*), for the current user, and removes the registration again
@@ -92,6 +101,38 @@ VersoloPDF opens files from untrusted sources, so it is built defensively:
 
 Vor jedem Release läuft `scripts/check.sh` auf dem Linux-Entwicklungsrechner,
 dazu die Tests unter Windows und macOS auf GitHub Actions.
+
+### 1.5.5 (in Arbeit)
+
+Anlass: Am 1.1.2027 hat eine Schutzsoftware (CrowdStrike) einen Windows-PC
+nach dem Selbst-Update von 1.5.3 auf 1.5.4 isoliert. Die genaue Meldung liegt
+nicht vor. Hinweise auf Schadsoftware gab es nicht, Prüfsummen und Signaturen
+der Pakete waren richtig. Auffällig war das Verhalten des Programms:
+
+* Selbst-Update mit `curl`, `tar`, verstecktem Ordner, unsichtbarem zweitem
+  Start und Austausch der eigenen Programmdateien. Ersetzt durch den normalen,
+  sichtbaren Installer.
+* Kopie des PDF-Kerns in den Benutzerordner und geänderte Ordnerrechte. Die
+  Korrektur in 1.5.2 wirkte nur nach dem Installer, nicht nach einem
+  Selbst-Update. Die Kopie gibt es nicht mehr.
+* 22 Startversuche des PDF-Kerns in drei Sekunden nach "Zugriff verweigert".
+  Jetzt bleibt es bei einem Versuch je Programmstart.
+
+Stand der Prüfungen vom 2.1.2027 (vor der Veröffentlichung zu wiederholen):
+
+| Prüfung | Werkzeug | Ergebnis |
+| --- | --- | --- |
+| Geheimnisse in der Git-Historie | Mustersuche in `scripts/check.sh` (gitleaks nicht installiert) | bestanden |
+| Schwachstellen der Bibliotheken | `cargo audit` | bestanden, vier begründete Ausnahmen (siehe 1.5.4) |
+| Alter der Bibliotheken (mindestens 14 Tage) | `scripts/check-release-age.py` | bestanden |
+| Lizenzen | `scripts/check-licenses.py` | bestanden |
+| Statische Analyse | `cargo clippy` für Linux, Windows, macOS | bestanden |
+| Tests mit beschädigten und manipulierten PDFs | `tests/robustness.rs`, `tests/engine.rs` | bestanden |
+| Tests unter Windows und macOS | GitHub Actions | offen |
+
+Offen: Die Windows-Dateien haben weiterhin kein Zertifikat (Entscheidung vom
+2.1.2027). Ob eine Schutzsoftware die neue Fassung ohne Meldung zulässt, ist
+nicht bewiesen; eine Freigabe muss die zuständige IT erteilen.
 
 ### 1.5.4 (2027-01-01)
 

@@ -62,6 +62,8 @@ pub mod text;
 pub mod transitions;
 pub mod ui;
 pub mod update;
+#[cfg(windows)]
+mod winhttp;
 pub mod xfdf;
 
 pub use document::Document;

@@ -1,6 +1,6 @@
 //! Einstellungen › "Neue Version": looks for the newest release on GitHub
 //! (by hand, or as often as the user chose after agreeing once) and installs
-//! it on Windows and macOS. The checks are in `crate::update`.
+//! it: Windows starts the new installer, macOS replaces the app. The checks are in `crate::update`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,20 +74,38 @@ fn updates_enabled() -> bool {
 
 /// How this copy was installed, for the settings page.
 fn install_kind(de: bool) -> &'static str {
+    if cfg!(windows) && program_dir().is_none() {
+        return tr(de, "Ohne Installation (entpacktes Paket)", "Without installer (unpacked package)");
+    }
     let Some(dir) = program_dir() else {
         return tr(de, "Entwicklerversion (keine Updates)", "Development build (no updates)");
     };
     if cfg!(target_os = "macos") {
         return tr(de, "Programm-Paket (VersoloPDF.app)", "Application bundle (VersoloPDF.app)");
     }
-    if !dir.join("unins000.exe").exists() {
-        return tr(de, "Ohne Installation (entpacktes Paket)", "Without installer (unpacked package)");
-    }
     if update::folder_writable(&dir) {
         tr(de, "Installiert nur für mich", "Installed for me only")
     } else {
         tr(de, "Installiert für alle Benutzer", "Installed for all users")
     }
+}
+
+/// The button that installs the downloaded version.
+fn install_now(de: bool) -> &'static str {
+    if cfg!(windows) {
+        tr(de, "Jetzt installieren (Installer öffnen)", "Install now (opens the installer)")
+    } else {
+        tr(de, "Jetzt installieren und neu starten", "Install and restart now")
+    }
+}
+
+/// Shown when this copy cannot be updated by VersoloPDF.
+fn by_hand(de: bool) -> &'static str {
+    tr(
+        de,
+        "Bitte die neue Version von der Projektseite auf GitHub laden.",
+        "Please download the new version from the project page on GitHub.",
+    )
 }
 
 /// A button that fills the width (dialog answers).
@@ -211,6 +229,12 @@ impl VersoloPdfApp {
                 Err(TryRecvError::Disconnected) => self.update = UpdateState::Idle,
             },
             UpdateState::Installing(rx) => match rx.try_recv() {
+                Ok(Ok(())) if cfg!(windows) => {
+                    // The installer is open; it starts the new version.
+                    self.update = UpdateState::Idle;
+                    self.exit_confirmed = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 Ok(Ok(())) => {
                     // The new version starts as its own window, this one closes
                     // (all documents were saved or closed before).
@@ -308,8 +332,9 @@ impl VersoloPdfApp {
         self.start_install(ctx);
     }
 
-    /// Lets the installed program put the new version in place (in the
-    /// background; the system may ask for administrator rights).
+    /// Starts the installer (Windows) or lets the installed program put the
+    /// new version in place (macOS), in the background; the system may ask
+    /// for administrator rights.
     fn start_install(&mut self, ctx: &Context) {
         let UpdateState::Ready { update, .. } = &self.update else { return };
         let Some(target) = program_dir() else {
@@ -326,12 +351,13 @@ impl VersoloPdfApp {
         self.update = UpdateState::Installing(rx);
     }
 
-    /// When VersoloPDF closes: installs an update waiting for that. The new
-    /// version starts at the next start.
+    /// When VersoloPDF closes: installs an update waiting for that (Windows:
+    /// opens its installer).
     pub(super) fn install_update_at_exit(&mut self) {
         let UpdateState::Ready { update, at_exit: true, .. } = &self.update else { return };
         let Some(target) = program_dir() else { return };
         match update::run_installer(update, &target) {
+            Ok(()) if cfg!(windows) => {}
             Ok(()) => log::info!("Neue Version {} beim Beenden installiert", update.version),
             Err(err) => log::warn!("Neue Version beim Beenden nicht installiert: {err}"),
         }
@@ -349,10 +375,16 @@ impl VersoloPdfApp {
                 "The Applications folder is protected: macOS will ask for an administrator's password."
             }
             (true, true) => {
-                "VersoloPDF ist für alle Benutzer installiert: Windows fragt gleich nach Administratorrechten."
+                "Der Installer öffnet sich und VersoloPDF wird beendet. VersoloPDF ist für alle Benutzer installiert: Windows fragt nach Administratorrechten."
             }
             (true, false) => {
-                "VersoloPDF is installed for all users: Windows will ask for administrator rights."
+                "The installer opens and VersoloPDF closes. VersoloPDF is installed for all users: Windows asks for administrator rights."
+            }
+            (false, true) if cfg!(windows) => {
+                "Der Installer öffnet sich und VersoloPDF wird beendet. Ungespeicherte Dokumente werden vorher abgefragt."
+            }
+            (false, false) if cfg!(windows) => {
+                "The installer opens and VersoloPDF closes. You are asked about unsaved documents first."
             }
             (false, true) => "Ungespeicherte Dokumente werden vorher abgefragt.",
             (false, false) => "You are asked about unsaved documents first.",
@@ -385,7 +417,7 @@ impl VersoloPdfApp {
             UpdateState::Ready { .. } => {
                 ui.label(RichText::new(Self::install_hint(de)).small().weak());
                 ui.add_space(4.0);
-                if answer(ui, tr(de, "Jetzt installieren und neu starten", "Install and restart now")) {
+                if answer(ui, install_now(de)) {
                     self.request_update_install(&ctx);
                     return true;
                 }
@@ -404,11 +436,7 @@ impl VersoloPdfApp {
                         close = true;
                     }
                 } else {
-                    ui.label(tr(
-                        de,
-                        "Bitte die neue Version von der Projektseite auf GitHub laden.",
-                        "Please download the new version from the project page on GitHub.",
-                    ));
+                    ui.label(by_hand(de));
                 }
             }
             _ => {
@@ -578,6 +606,8 @@ impl VersoloPdfApp {
                             if ui.button(text).clicked() {
                                 download = Some(release.clone());
                             }
+                        } else {
+                            ui.label(by_hand(de));
                         }
                     }
                     UpdateState::Downloading { .. } => {
@@ -601,7 +631,7 @@ impl VersoloPdfApp {
                         }
                         ui.label(RichText::new(Self::install_hint(de)).small().weak());
                         install = ui
-                            .button(tr(de, "Jetzt installieren und neu starten", "Install and restart now"))
+                            .button(install_now(de))
                             .clicked();
                     }
                     UpdateState::Installing(_) => {

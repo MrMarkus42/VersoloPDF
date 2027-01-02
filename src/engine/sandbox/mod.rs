@@ -89,8 +89,8 @@ impl Drop for Helper {
     }
 }
 
-/// The folder the helper is started from: on Windows the program folder of
-/// an installed copy or a copy of the helper; elsewhere not tracked.
+/// The folder the helper is started from (Windows: the program folder);
+/// elsewhere not tracked.
 pub fn engine_folder() -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     {

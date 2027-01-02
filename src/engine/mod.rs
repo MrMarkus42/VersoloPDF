@@ -16,7 +16,8 @@ pub mod proto;
 mod sandbox;
 
 pub use client::{
-    EngineDoc, Protection, Source, helper_program, protection, set_enabled, use_helper, use_in_process,
+    EngineDoc, Protection, Source, current_helper, helper_program, protection, set_enabled, use_helper,
+    use_in_process,
 };
 pub use host::{ENGINE_ARG, run_helper};
 pub use pdfium_lib::{PDFIUM_DIR_ENV, library_search_dirs, pdfium};

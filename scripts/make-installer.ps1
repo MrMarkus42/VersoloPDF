@@ -1,14 +1,16 @@
 <#
 .SYNOPSIS
   Builds the Windows installer (VersoloPDF-X.Y.Z-windows-x64-setup.exe) from
-  the release package VersoloPDF-X.Y.Z-windows-x64.zip.
+  the release package VersoloPDF-X.Y.Z-windows-x64-portable.zip.
 
 .DESCRIPTION
-  Runs on Windows with Inno Setup 6 (winget install JRSoftware.InnoSetup).
+  Runs in the Windows workflow on GitHub with Inno Setup 6 (not on the
+  developer's own computer, where new program files alarm the protection
+  software).
   The package is made by scripts/package-windows.sh; the installer contains
   exactly its files. The setup lands next to the zip, with a .sha256 file.
 
-  Usage:  .\scripts\make-installer.ps1 C:\path\VersoloPDF-1.5.0-windows-x64.zip
+  Usage:  .\scripts\make-installer.ps1 C:\path\VersoloPDF-1.5.5-windows-x64-portable.zip
 #>
 param([Parameter(Mandatory = $true)][string]$Zip)
 $ErrorActionPreference = 'Stop'
@@ -16,7 +18,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $iss = Join-Path $root 'packaging\windows\VersoloPDF.iss'
 $Zip = (Resolve-Path $Zip).Path
 $name = Split-Path $Zip -Leaf
-if ($name -notmatch '^VersoloPDF-(\d+\.\d+\.\d+)-windows-x64\.zip$') { throw "unexpected package name: $name" }
+if ($name -notmatch '^VersoloPDF-(\d+\.\d+\.\d+)-windows-x64-portable\.zip$') { throw "unexpected package name: $name" }
 $version = $Matches[1]
 
 $iscc = @(

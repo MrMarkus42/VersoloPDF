@@ -10,24 +10,29 @@
 //!   (`versolopdf-windows 1.5.0`); it must match the release, and only a
 //!   newer version than the running one is accepted, so an old, genuinely
 //!   signed package can't be passed off as an update.
-//! * Downloads go into a private folder of the user. The *installed*
-//!   program, never the downloaded one, installs the update
-//!   (`--install-update`, with administrator rights where the program folder
-//!   is protected). It opens the package so that nobody can change it, checks
-//!   the signature again with its own key, unpacks it into a folder only it
-//!   may write to, and then replaces the program files ("….old" first, which
-//!   Windows allows for running files; on macOS the whole bundle). The new
-//!   version is started by the old one, without administrator rights.
+//! * Downloads go into a private folder of the user.
+//! * Windows: the package is the normal installer (Inno Setup, the same file
+//!   as on the project page). Its signature is checked once more while the
+//!   file is locked against changes, then it is started visibly and
+//!   VersoloPDF closes. The installer alone replaces program files and asks
+//!   for administrator rights where needed.
+//! * macOS: the *installed* program, never the downloaded one, installs the
+//!   update (`--install-update`, with administrator rights where the folder
+//!   is protected). It opens the package, checks the signature again with its
+//!   own key, unpacks it into a folder only it may write to, and replaces the
+//!   whole bundle. The new version is started by the old one.
 //! * Nothing goes to the network unless the user agreed (Einstellungen ›
 //!   Neue Version); only the release list of the project is asked for.
 //!
-//! Like "Von URL öffnen", the system's `curl` program does the network work
-//! (HTTPS only, sizes limited); `tar` (Windows) and `ditto` (macOS) unpack.
+//! Windows downloads with its own HTTP library ([`crate::winhttp`]), macOS
+//! with the system's `curl` (HTTPS only, sizes limited); `ditto` unpacks on
+//! macOS.
 //!
 //! Versions up to 1.4 know an older signature (`.sig`, ECDSA P-256, see
-//! [`verify_signature`]); the release 1.5.0 carries both so they can update.
+//! [`verify_signature`]); only the macOS package still carries it.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::Command;
 
 use crate::error::{Error, Result};
@@ -64,13 +69,11 @@ pub struct Release {
     pub notes: String,
     /// The release page on GitHub.
     pub page: String,
-    /// The Windows package ("…-windows-x64.zip").
+    /// The Windows installer ("…-windows-x64-setup.exe").
     pub windows: Option<Asset>,
-    /// Its checksum file ("….zip.sha256"), used when GitHub gives no digest.
+    /// Its checksum file ("….sha256"), used when GitHub gives no digest.
     pub windows_sha: Option<Asset>,
-    /// Its signature of versions up to 1.4 ("….zip.sig").
-    pub windows_sig: Option<Asset>,
-    /// Its minisign signature ("….zip.minisig").
+    /// Its minisign signature ("….minisig").
     pub windows_minisig: Option<Asset>,
     /// The macOS package ("…-macos.zip", the app for Intel and Apple chips).
     pub macos: Option<Asset>,
@@ -102,9 +105,9 @@ pub fn signature_of(release: &Release) -> Option<&Asset> {
 }
 
 /// The start of the signed comment of this system's packages
-/// ("versolopdf-windows 1.5.0").
+/// ("versolopdf-windows-setup 1.5.5").
 pub fn package_kind() -> &'static str {
-    if cfg!(target_os = "macos") { "versolopdf-macos" } else { "versolopdf-windows" }
+    if cfg!(target_os = "macos") { "versolopdf-macos" } else { "versolopdf-windows-setup" }
 }
 
 // ---------------------------------------------------------------------------
@@ -498,7 +501,6 @@ pub fn parse_release(text: &str) -> Result<Release> {
         page: json.str("html_url").unwrap_or_default().to_string(),
         windows: None,
         windows_sha: None,
-        windows_sig: None,
         windows_minisig: None,
         macos: None,
         macos_sha: None,
@@ -522,12 +524,11 @@ pub fn parse_release(text: &str) -> Result<Release> {
                 .filter(|h| is_sha256_hex(h));
             let asset = Asset { name: name.to_string(), url: url.to_string(), size, sha256 };
             // Only the packages of exactly this version.
-            let windows = format!("VersoloPDF-{}-windows-x64.zip", release.version);
+            let windows = format!("VersoloPDF-{}-windows-x64-setup.exe", release.version);
             let macos = format!("VersoloPDF-{}-macos.zip", release.version);
             let slot = match name.strip_prefix(windows.as_str()) {
                 Some("") => &mut release.windows,
                 Some(".sha256") => &mut release.windows_sha,
-                Some(".sig") => &mut release.windows_sig,
                 Some(".minisig") => &mut release.windows_minisig,
                 _ => match name.strip_prefix(macos.as_str()) {
                     Some("") => &mut release.macos,
@@ -557,33 +558,36 @@ fn is_sha256_hex(h: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Network (curl)
+// Network
 
+#[cfg(not(windows))]
 fn curl() -> Command {
     let mut cmd = Command::new("curl");
     cmd.args(["--silent", "--show-error", "--location"])
         .args(["--proto", "=https", "--proto-redir", "=https"])
         .args(["--tlsv1.2", "--max-redirs", "10", "--connect-timeout", "20"])
         .args(["--user-agent", "VersoloPDF-update-check"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // No console window for the helper program.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
     cmd
 }
 
+#[cfg(not(windows))]
 fn curl_error(output: &std::process::Output) -> Error {
     let message = String::from_utf8_lossy(&output.stderr).trim().chars().take(400).collect::<String>();
     Error::Invalid(if message.is_empty() { "download failed".into() } else { message })
 }
 
-/// Asks GitHub for the latest release. `Ok(None)`: the project has no
-/// (public) release yet.
-pub fn fetch_latest() -> Result<Option<Release>> {
-    let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+/// The HTTP status and the text GitHub answers with.
+#[cfg(windows)]
+fn ask(url: &str) -> Result<(String, String)> {
+    let mut body = Vec::new();
+    let limit = std::time::Duration::from_secs(30);
+    let status =
+        crate::winhttp::get(url, "Accept: application/vnd.github+json", MAX_ANSWER as u64, limit, &mut body)?;
+    Ok((status.to_string(), String::from_utf8_lossy(&body).into_owned()))
+}
+
+#[cfg(not(windows))]
+fn ask(url: &str) -> Result<(String, String)> {
     let output = curl()
         .args(["--max-time", "30", "--header", "Accept: application/vnd.github+json"])
         .args(["--write-out", "\n%{http_code}"])
@@ -595,8 +599,15 @@ pub fn fetch_latest() -> Result<Option<Release>> {
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let (body, code) = text.rsplit_once('\n').unwrap_or(("", text.as_ref()));
-    match code.trim() {
-        "200" if body.len() <= MAX_ANSWER => parse_release(body).map(Some),
+    Ok((code.trim().to_string(), body.to_string()))
+}
+
+/// Asks GitHub for the latest release. `Ok(None)`: the project has no
+/// (public) release yet.
+pub fn fetch_latest() -> Result<Option<Release>> {
+    let (code, body) = ask(&format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"))?;
+    match code.as_str() {
+        "200" if body.len() <= MAX_ANSWER => parse_release(&body).map(Some),
         "404" => Ok(None),
         other => Err(Error::Invalid(format!("GitHub: HTTP {other}"))),
     }
@@ -617,6 +628,23 @@ fn sha256_file(path: &Path) -> Result<String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+#[cfg(windows)]
+fn download(asset: &Asset, dest: &Path, max: u64) -> Result<()> {
+    let mut file = std::fs::File::create(dest).map_err(|e| Error::io(dest, e))?;
+    let limit = std::time::Duration::from_secs(1800);
+    let result = match crate::winhttp::get(&asset.url, "", max, limit, &mut file) {
+        Ok(200) => Ok(()),
+        Ok(status) => Err(Error::Invalid(format!("GitHub: HTTP {status}"))),
+        Err(e) => Err(e),
+    };
+    drop(file);
+    if result.is_err() {
+        std::fs::remove_file(dest).ok();
+    }
+    result
+}
+
+#[cfg(not(windows))]
 fn download(asset: &Asset, dest: &Path, max: u64) -> Result<()> {
     let output = curl()
         .args(["--fail", "--max-time", "1800", "--max-filesize", &max.to_string()])
@@ -647,10 +675,11 @@ pub fn updates_dir() -> Option<PathBuf> {
     }
 }
 
-/// A downloaded package, checked: the zip and its minisign signature text.
+/// A downloaded package (Windows: installer, macOS: zip), checked, and its
+/// minisign signature file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Downloaded {
-    pub zip: PathBuf,
+    pub package: PathBuf,
     pub signature: PathBuf,
     pub version: String,
 }
@@ -672,23 +701,23 @@ pub fn download_package(release: &Release, dir: &Path) -> Result<Downloaded> {
         return Err(Error::Invalid("the package is too large".into()));
     }
     std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
-    let zip = dir.join(&asset.name);
+    let package = dir.join(&asset.name);
     let signature = dir.join(format!("{}.minisig", asset.name));
     download(sig_asset, &signature, MAX_SIGNATURE)?;
-    download(asset, &zip, MAX_PACKAGE)?;
+    download(asset, &package, MAX_PACKAGE)?;
     // Checked here already, so a broken download is reported at once; the
     // installing program checks again.
     let checked = (|| {
         let text = std::fs::read_to_string(&signature).map_err(|e| Error::io(&signature, e))?;
-        let mut file = std::fs::File::open(&zip).map_err(|e| Error::io(&zip, e))?;
+        let mut file = std::fs::File::open(&package).map_err(|e| Error::io(&package, e))?;
         verify_package(&mut file, &text, &release.version)
     })();
     if let Err(err) = checked {
-        std::fs::remove_file(&zip).ok();
+        std::fs::remove_file(&package).ok();
         std::fs::remove_file(&signature).ok();
         return Err(err);
     }
-    Ok(Downloaded { zip, signature, version: release.version.clone() })
+    Ok(Downloaded { package, signature, version: release.version.clone() })
 }
 
 /// Removes downloaded packages of this or older versions (at start).
@@ -709,21 +738,6 @@ pub fn clean_old_downloads() {
     }
 }
 
-/// The folder in `dir` (or below) that holds `VersoloPDF.exe`.
-fn program_folder(dir: &Path, depth: usize) -> Option<PathBuf> {
-    if dir.join("VersoloPDF.exe").is_file() {
-        return Some(dir.to_path_buf());
-    }
-    if depth == 0 {
-        return None;
-    }
-    std::fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .find_map(|e| program_folder(&e.path(), depth - 1))
-}
-
 /// True if new files can be written into `dir`.
 pub fn folder_writable(dir: &Path) -> bool {
     let probe = dir.join(".versolopdf-update-probe");
@@ -737,7 +751,7 @@ pub const MAC_APP: &str = "VersoloPDF.app";
 
 /// Where an update is installed: on Windows the program folder, on macOS
 /// the program bundle ("…/VersoloPDF.app"). None when the program does not
-/// run from such a place (e.g. a development build).
+/// run from such a place (e.g. a development build or an unpacked package).
 pub fn install_target() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     if cfg!(target_os = "macos") {
@@ -754,11 +768,16 @@ pub fn install_target() -> Option<PathBuf> {
         }
         Some(bundle.to_path_buf())
     } else if cfg!(windows) {
-        exe.parent().map(PathBuf::from)
+        // Only a copy the installer made; an unpacked package is replaced
+        // by the user.
+        exe.parent().filter(|d| d.join(UNINSTALLER).is_file()).map(PathBuf::from)
     } else {
         None
     }
 }
+
+/// The uninstaller Inno Setup puts into the program folder.
+pub const UNINSTALLER: &str = "unins000.exe";
 
 /// The program file inside an installation (`install_target`) or an
 /// unpacked package.
@@ -776,6 +795,7 @@ pub fn install_folder(target: &Path) -> PathBuf {
 }
 
 /// The bundle `VersoloPDF.app` in `dir` (or one folder below).
+#[cfg(not(windows))]
 fn mac_bundle(dir: &Path) -> Option<PathBuf> {
     let direct = dir.join(MAC_APP);
     if program_exe(&direct).is_file() {
@@ -784,41 +804,24 @@ fn mac_bundle(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path().join(MAC_APP)).find(|p| program_exe(p).is_file())
 }
 
-/// Unpacks the package into the new, empty folder `work`; returns the folder
-/// with the new program (Windows) or the new bundle (macOS).
+/// Unpacks the macOS package into the new, empty folder `work`; returns the
+/// new bundle.
+#[cfg(not(windows))]
 pub fn unpack(zip: &Path, work: &Path) -> Result<PathBuf> {
-    let work = work.to_path_buf();
-    if cfg!(target_os = "macos") {
-        // ditto keeps the bundle intact (permissions, signature).
-        let output = Command::new("/usr/bin/ditto")
-            .args(["-x", "-k"])
-            .arg(zip)
-            .arg(&work)
-            .output()
-            .map_err(|e| Error::Invalid(format!("ditto: {e}")))?;
-        if !output.status.success() {
-            return Err(curl_error(&output));
-        }
-        return mac_bundle(&work)
-            .ok_or_else(|| Error::Invalid(format!("{MAC_APP} not found in the package")));
-    }
-    // tar.exe of Windows (also reads zip files), with its full path.
-    let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    let mut tar = Command::new(system.join("System32").join("tar.exe"));
-    tar.arg("-xf").arg(zip).arg("-C").arg(&work);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        tar.creation_flags(0x0800_0000);
-    }
-    let output = tar.output().map_err(|e| Error::Invalid(format!("tar: {e}")))?;
+    // ditto keeps the bundle intact (permissions, signature).
+    let output = Command::new("/usr/bin/ditto")
+        .args(["-x", "-k"])
+        .arg(zip)
+        .arg(work)
+        .output()
+        .map_err(|e| Error::Invalid(format!("ditto: {e}")))?;
     if !output.status.success() {
         return Err(curl_error(&output));
     }
-    program_folder(&work, 2).ok_or_else(|| Error::Invalid("VersoloPDF.exe not found in the package".into()))
+    mac_bundle(work).ok_or_else(|| Error::Invalid(format!("{MAC_APP} not found in the package")))
 }
 
-/// Argument with which the installed program installs a downloaded update:
+/// macOS: argument with which the installed program installs an update:
 /// `--install-update <target> <zip> <minisig> <version>`. (Versions up to
 /// 1.4 start the *new* program with only `<target>`; see [`install_main`].)
 pub const INSTALL_ARG: &str = "--install-update";
@@ -920,8 +923,6 @@ fn copy_tree(from: &Path, to: &Path, depth: usize) -> std::io::Result<()> {
     }
     Ok(())
 }
-/// Ending of files replaced by an update (removed by the next update).
-const OLD: &str = "old";
 
 /// All files below `dir` (relative paths), at most a few folders deep.
 fn files_below(dir: &Path, rel: &Path, depth: usize, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -939,97 +940,55 @@ fn files_below(dir: &Path, rel: &Path, depth: usize, out: &mut Vec<PathBuf>) -> 
     Ok(())
 }
 
-fn with_old_ending(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".");
-    name.push(OLD);
-    path.with_file_name(name)
-}
-
-/// Copies the program files of `source` into `target`. Files that exist
-/// are first renamed to "….old": Windows allows that even for the running
-/// program and its libraries, so the old version may still run. If
-/// anything fails, the old files are put back. Returns the number of files.
-pub fn install_files(source: &Path, target: &Path) -> Result<usize> {
-    if !source.join("VersoloPDF.exe").is_file() && !source.join("versolopdf").is_file() {
-        return Err(Error::Invalid("no program in the source folder".into()));
-    }
-    let mut files = Vec::new();
-    files_below(source, Path::new(""), 4, &mut files).map_err(|e| Error::io(source, e))?;
-    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let mut created: Vec<PathBuf> = Vec::new();
-    let result = (|| -> Result<()> {
-        for rel in &files {
-            let (src, dest) = (source.join(rel), target.join(rel));
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
-            }
-            if dest.exists() {
-                let old = with_old_ending(&dest);
-                std::fs::remove_file(&old).ok();
-                std::fs::rename(&dest, &old).map_err(|e| Error::io(&dest, e))?;
-                moved.push((dest.clone(), old));
-            }
-            std::fs::copy(&src, &dest).map_err(|e| Error::io(&dest, e))?;
-            created.push(dest);
-        }
-        Ok(())
-    })();
-    if let Err(err) = result {
-        // Back to the old version.
-        for f in &created {
-            std::fs::remove_file(f).ok();
-        }
-        for (dest, old) in moved.iter().rev() {
-            std::fs::rename(old, dest).ok();
-        }
-        return Err(err);
-    }
-    // Only the files renamed here are removed later (never other ".old" files).
-    let list: String = moved
-        .iter()
-        .filter_map(|(_, old)| old.strip_prefix(target).ok())
-        .map(|rel| format!("{}\n", rel.display()))
-        .collect();
-    let list_path = target.join(LEFTOVER_LIST);
-    let mut all = std::fs::read_to_string(&list_path).unwrap_or_default();
-    all.push_str(&list);
-    std::fs::write(&list_path, all).map_err(|e| Error::io(&list_path, e))?;
-    Ok(files.len())
-}
-
-/// List of the "….old" files an update left behind.
-const LEFTOVER_LIST: &str = "update-old-files.txt";
-
-/// Removes the "….old" files of an earlier update in `dir` (if allowed).
-pub fn remove_leftovers(dir: &Path) {
-    let list_path = dir.join(LEFTOVER_LIST);
-    let Ok(list) = std::fs::read_to_string(&list_path) else { return };
-    let mut left = String::new();
-    for rel in list.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let path = dir.join(rel);
-        // Only "….old" files inside the program folder.
-        let safe = !rel.contains("..") && path.extension().is_some_and(|e| e == OLD);
-        if safe && path.exists() && std::fs::remove_file(&path).is_err() {
-            left.push_str(rel);
-            left.push('\n');
-        }
-    }
-    if left.is_empty() {
-        std::fs::remove_file(&list_path).ok();
-    } else {
-        std::fs::write(&list_path, left).ok();
-    }
-}
-
 /// Shown when macOS runs VersoloPDF from a hidden read-only copy and its
 /// real place is unknown.
 pub const TRANSLOCATED: &str = "macOS startet VersoloPDF aus einer schreibgeschützten Kopie, weil das Programm noch nicht mit dem Finder verschoben wurde. Bitte VersoloPDF beenden, VersoloPDF.app im Finder in den Ordner „Programme“ ziehen, von dort starten und das Update erneut versuchen.";
+
+/// Arguments for the Windows installer: for whom the program is installed is
+/// kept, and questions answered at the first installation are left out (see
+/// packaging/windows/VersoloPDF.iss).
+pub fn setup_args(for_all_users: bool) -> [&'static str; 3] {
+    ["/UPDATE=1", "/NORESTART", if for_all_users { "/ALLUSERS" } else { "/CURRENTUSER" }]
+}
+
+/// Checks the downloaded installer once more and starts it, visible for the
+/// user. VersoloPDF then closes.
+#[cfg(windows)]
+pub fn run_installer(update: &Downloaded, target: &Path) -> Result<()> {
+    if crate::mail::no_external() {
+        return Err(Error::Invalid("Testbetrieb: keine Installation".into()));
+    }
+    if !is_newer(&update.version, current_version()) {
+        return Err(Error::Invalid(format!("{} is not newer than {}", update.version, current_version())));
+    }
+    let text = std::fs::read_to_string(&update.signature).map_err(|e| Error::io(&update.signature, e))?;
+    let mut package = open_locked(&update.package)?;
+    verify_package(&mut package, &text, &update.version)?;
+    start_setup(package, &update.package, &setup_args(!folder_writable(target)))?;
+    log::info!("Installer der Version {} gestartet", update.version);
+    Ok(())
+}
+
+/// Starts the installer at `path`, whose locked and checked file is `file`.
+/// The installer inherits the lock, so nobody can change the file as long as
+/// it runs (also while Windows asks for administrator rights).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn start_setup(file: std::fs::File, path: &Path, args: &[&str]) -> Result<std::process::Child> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    // SAFETY: an open file handle owned by `file`.
+    if unsafe { SetHandleInformation(file.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
+        return Err(Error::io(path, std::io::Error::last_os_error()));
+    }
+    std::process::Command::new(path).args(args).spawn().map_err(|e| Error::io(path, e))
+}
 
 /// Lets the *installed* program (the running one) install the downloaded
 /// update into `target` and waits until it is done. A write-protected folder
 /// (e.g. under "Programme") makes the system ask for administrator rights
 /// first. The downloaded program itself is never started here.
+#[cfg(not(windows))]
 pub fn run_installer(update: &Downloaded, target: &Path) -> Result<()> {
     if crate::mail::no_external() {
         return Err(Error::Invalid("Testbetrieb: keine Installation".into()));
@@ -1042,7 +1001,7 @@ pub fn run_installer(update: &Downloaded, target: &Path) -> Result<()> {
     let args: Vec<std::ffi::OsString> = vec![
         INSTALL_ARG.into(),
         target.into(),
-        update.zip.clone().into(),
+        update.package.clone().into(),
         update.signature.clone().into(),
         update.version.clone().into(),
     ];
@@ -1050,11 +1009,6 @@ pub fn run_installer(update: &Downloaded, target: &Path) -> Result<()> {
     let code = if folder_writable(&install_folder(target)) {
         let mut cmd = Command::new(&installed);
         cmd.args(&args);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
         cmd.status().map_err(|e| Error::Invalid(format!("{}: {e}", installed.display())))?.code().unwrap_or(1)
             as u32
     } else {
@@ -1067,78 +1021,6 @@ pub fn run_installer(update: &Downloaded, target: &Path) -> Result<()> {
             "Die neue Version konnte nicht installiert werden (Details im Fehlerprotokoll).".into(),
         ))
     }
-}
-
-/// Quotes one command-line argument for Windows programs.
-#[cfg(windows)]
-fn quote_arg(arg: &std::ffi::OsStr) -> String {
-    let text = arg.to_string_lossy();
-    if !text.is_empty() && !text.contains([' ', '\t', '"']) {
-        return text.into_owned();
-    }
-    let mut out = String::from('"');
-    let mut slashes = 0;
-    for c in text.chars() {
-        match c {
-            '\\' => slashes += 1,
-            '"' => {
-                out.push_str(&"\\".repeat(slashes * 2 + 1));
-                out.push('"');
-                slashes = 0;
-            }
-            _ => {
-                out.push_str(&"\\".repeat(slashes));
-                out.push(c);
-                slashes = 0;
-            }
-        }
-    }
-    out.push_str(&"\\".repeat(slashes * 2));
-    out.push('"');
-    out
-}
-
-/// Runs the installed program with administrator rights (Windows asks the
-/// user).
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn elevated(installed: &Path, args: &[std::ffi::OsString]) -> Result<u32> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
-    use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let verb = wide(std::ffi::OsStr::new("runas"));
-    let file = wide(installed.as_os_str());
-    let line: Vec<String> = args.iter().map(|a| quote_arg(a)).collect();
-    let params = wide(std::ffi::OsStr::new(&line.join(" ")));
-    // SAFETY: plain C struct, all fields may be zero.
-    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-    info.fMask = SEE_MASK_NOCLOSEPROCESS;
-    info.lpVerb = verb.as_ptr();
-    info.lpFile = file.as_ptr();
-    info.lpParameters = params.as_ptr();
-    info.nShow = SW_HIDE;
-    // SAFETY: `info` and the strings it points to live until the call returns.
-    if unsafe { ShellExecuteExW(&mut info) } == 0 || info.hProcess.is_null() {
-        let err = std::io::Error::last_os_error();
-        // 1223: the user said no to the administrator question.
-        return Err(Error::Invalid(if err.raw_os_error() == Some(1223) {
-            "Die Installation wurde abgebrochen (keine Administratorrechte).".into()
-        } else {
-            format!("Installation nicht gestartet: {err}")
-        }));
-    }
-    let mut code = 1u32;
-    // SAFETY: valid process handle from ShellExecuteExW, closed once.
-    unsafe {
-        WaitForSingleObject(info.hProcess, INFINITE);
-        GetExitCodeProcess(info.hProcess, &mut code);
-        CloseHandle(info.hProcess);
-    }
-    Ok(code)
 }
 
 /// Runs the installed program as administrator: macOS asks for an
@@ -1196,19 +1078,26 @@ fn open_locked(path: &Path) -> Result<std::fs::File> {
 }
 
 /// The folder an update is unpacked into before it replaces the program:
-/// next to the program folder (or bundle), so it has the same protection
-/// (only administrators may write below "Programme"/"Programs").
+/// next to the bundle, so it has the same protection.
+#[cfg(not(windows))]
 fn work_folder(target: &Path) -> Result<PathBuf> {
     let parent = target.parent().ok_or_else(|| Error::Invalid("no folder".into()))?;
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(parent.join(format!(".{name}.update")))
 }
 
-/// What `--install-update` does, in the installed program (possibly with
-/// administrator rights): check the downloaded package once more with the
-/// key built into *this* program, unpack it into a folder only this program
-/// may write to, and replace the program files. Returns the exit code.
+/// What `--install-update` does, in the installed program (macOS, possibly
+/// with administrator rights): check the downloaded package once more with
+/// the key built into *this* program, unpack it into a folder only this
+/// program may write to, and replace the bundle. Returns the exit code.
+/// On Windows the installer does this work; the argument does nothing.
 pub fn install_main(args: &[std::ffi::OsString]) -> i32 {
+    #[cfg(windows)]
+    let result: Result<usize> = {
+        let _ = args;
+        Err(Error::Invalid("updates are installed by the installer".into()))
+    };
+    #[cfg(not(windows))]
     let result = match args {
         // Versions up to 1.4 start the new program: it copies its own files.
         [target] => legacy_install(Path::new(target)),
@@ -1232,18 +1121,15 @@ pub fn install_main(args: &[std::ffi::OsString]) -> i32 {
     }
 }
 
+#[cfg(not(windows))]
 fn legacy_install(target: &Path) -> Result<usize> {
     let exe = std::env::current_exe().map_err(|e| Error::Invalid(e.to_string()))?;
-    if cfg!(target_os = "macos") {
-        let bundle = exe.ancestors().nth(3).map(PathBuf::from).unwrap_or_default();
-        install_bundle(&bundle, target)
-    } else {
-        let source = exe.parent().map(PathBuf::from).unwrap_or_default();
-        install_files(&source, target)
-    }
+    let bundle = exe.ancestors().nth(3).map(PathBuf::from).unwrap_or_default();
+    install_bundle(&bundle, target)
 }
 
 /// See [`install_main`].
+#[cfg(not(windows))]
 pub fn install_update(target: &Path, zip: &Path, signature: &Path, version: &str) -> Result<usize> {
     if !is_newer(version, current_version()) {
         return Err(Error::Invalid(format!("{version} is not newer than {}", current_version())));
@@ -1272,50 +1158,10 @@ pub fn install_update(target: &Path, zip: &Path, signature: &Path, version: &str
     let result = (|| {
         let unpacked = unpack(zip, &work)?;
         drop(package);
-        if cfg!(target_os = "macos") {
-            install_bundle(&unpacked, target)
-        } else {
-            install_files(&unpacked, target)
-        }
+        install_bundle(&unpacked, target)
     })();
     std::fs::remove_dir_all(&work).ok();
-    let count = result?;
-    #[cfg(windows)]
-    set_installed_version(version);
-    Ok(count)
-}
-
-/// The installer (Inno Setup) shows the version under "Apps"; an update
-/// changes the files only, so the number is set here.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn set_installed_version(version: &str) {
-    use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegOpenKeyExW,
-        RegSetValueExW,
-    };
-    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let path = wide(
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{97228796-4F3E-4E55-88D3-641F0C1EADD9}_is1",
-    );
-    let (name, value) = (wide("DisplayVersion"), wide(version));
-    for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
-        let mut key: HKEY = std::ptr::null_mut();
-        // SAFETY: valid strings and out pointer; the key is closed once.
-        unsafe {
-            if RegOpenKeyExW(root, path.as_ptr(), 0, KEY_SET_VALUE, &mut key) == 0 {
-                RegSetValueExW(
-                    key,
-                    name.as_ptr(),
-                    0,
-                    REG_SZ,
-                    value.as_ptr().cast(),
-                    (value.len() * 2) as u32,
-                );
-                RegCloseKey(key);
-            }
-        }
-    }
+    result
 }
 
 #[cfg(test)]
@@ -1341,14 +1187,14 @@ mod tests {
             "tag_name": "v0.2.0", "html_url": "https://github.com/MrMarkus42/VersoloPDF/releases/tag/v0.2.0",
             "body": "Neu: \u00c4nderungen \ud83d\ude00\nZeile 2", "draft": false, "id": 12,
             "assets": [
-              {"name": "VersoloPDF-0.2.0-windows-x64.zip", "size": 12345,
-               "browser_download_url": "https://github.com/MrMarkus42/VersoloPDF/releases/download/v0.2.0/VersoloPDF-0.2.0-windows-x64.zip",
+              {"name": "VersoloPDF-0.2.0-windows-x64-setup.exe", "size": 12345,
+               "browser_download_url": "https://github.com/MrMarkus42/VersoloPDF/releases/download/v0.2.0/VersoloPDF-0.2.0-windows-x64-setup.exe",
                "digest": "sha256:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789"},
-              {"name": "VersoloPDF-0.2.0-windows-x64.zip.sha256", "size": 99,
-               "browser_download_url": "https://github.com/MrMarkus42/VersoloPDF/releases/download/v0.2.0/VersoloPDF-0.2.0-windows-x64.zip.sha256",
+              {"name": "VersoloPDF-0.2.0-windows-x64-setup.exe.sha256", "size": 99,
+               "browser_download_url": "https://github.com/MrMarkus42/VersoloPDF/releases/download/v0.2.0/VersoloPDF-0.2.0-windows-x64-setup.exe.sha256",
                "digest": null},
-              {"name": "evil-windows-x64.zip", "size": 1,
-               "browser_download_url": "https://example.org/evil-windows-x64.zip"}
+              {"name": "evil-windows-x64-setup.exe", "size": 1,
+               "browser_download_url": "https://example.org/evil-windows-x64-setup.exe"}
             ]
         }"#;
         let r = parse_release(json).unwrap();
@@ -1363,43 +1209,12 @@ mod tests {
         assert!(w.url.starts_with("https://github.com/MrMarkus42/VersoloPDF/releases/download/"));
         assert!(r.windows_sha.is_some());
         assert!(r.macos.is_none());
-        let mac = json.replace("windows-x64", "macos");
+        let mac = json.replace("windows-x64-setup.exe", "macos.zip");
         let r = parse_release(&mac).unwrap();
         assert!(r.macos.is_some() && r.macos_sha.is_some() && r.windows.is_none());
         assert!(parse_release("{\"message\": \"Not Found\"}").is_err());
         assert!(parse_release("{\"tag_name\": ").is_err());
         assert!(parse_json(&"[".repeat(500)).is_none(), "deep nesting is refused");
-    }
-
-    #[test]
-    fn files_are_installed_and_old_ones_kept_aside() {
-        let base = std::env::temp_dir().join(format!("versolopdf-install-{}", std::process::id()));
-        let (src, dst) = (base.join("neu"), base.join("Programme"));
-        std::fs::create_dir_all(src.join("licenses")).unwrap();
-        std::fs::create_dir_all(&dst).unwrap();
-        std::fs::write(src.join("VersoloPDF.exe"), b"neu").unwrap();
-        std::fs::write(src.join("pdfium.dll"), b"neu-dll").unwrap();
-        std::fs::write(src.join("licenses").join("a.txt"), b"lizenz").unwrap();
-        std::fs::write(dst.join("VersoloPDF.exe"), b"alt").unwrap();
-        std::fs::write(dst.join("eigene.txt"), b"bleibt").unwrap();
-        std::fs::write(dst.join("fremd.txt.old"), b"bleibt auch").unwrap();
-        assert_eq!(install_files(&src, &dst).unwrap(), 3);
-        assert_eq!(std::fs::read(dst.join("VersoloPDF.exe")).unwrap(), b"neu");
-        assert_eq!(std::fs::read(dst.join("VersoloPDF.exe.old")).unwrap(), b"alt");
-        assert_eq!(std::fs::read(dst.join("licenses").join("a.txt")).unwrap(), b"lizenz");
-        assert_eq!(std::fs::read(dst.join("eigene.txt")).unwrap(), b"bleibt");
-        // A second update replaces the leftover; the clean-up removes it.
-        std::fs::write(src.join("VersoloPDF.exe"), b"neuer").unwrap();
-        install_files(&src, &dst).unwrap();
-        assert_eq!(std::fs::read(dst.join("VersoloPDF.exe.old")).unwrap(), b"neu");
-        remove_leftovers(&dst);
-        assert!(!dst.join("VersoloPDF.exe.old").exists() && dst.join("VersoloPDF.exe").exists());
-        // Other ".old" files are never touched.
-        assert!(dst.join("fremd.txt.old").exists());
-        assert!(!dst.join(LEFTOVER_LIST).exists());
-        // Without a program in the source nothing happens.
-        assert!(install_files(&dst.join("licenses"), &dst).is_err());
-        std::fs::remove_dir_all(&base).ok();
     }
 
     #[cfg(unix)]
@@ -1473,18 +1288,21 @@ mod tests {
         let base = "https://github.com/MrMarkus42/VersoloPDF/releases/download/v1.4.0/";
         let json = format!(
             r#"{{"tag_name": "v1.4.0", "assets": [
-              {{"name": "VersoloPDF-1.4.0-windows-x64.zip", "browser_download_url": "{base}VersoloPDF-1.4.0-windows-x64.zip"}},
-              {{"name": "VersoloPDF-1.4.0-windows-x64.zip.sig", "browser_download_url": "{base}VersoloPDF-1.4.0-windows-x64.zip.sig"}},
+              {{"name": "VersoloPDF-1.4.0-windows-x64-setup.exe", "browser_download_url": "{base}VersoloPDF-1.4.0-windows-x64-setup.exe"}},
               {{"name": "VersoloPDF-1.4.0-macos.zip.sig", "browser_download_url": "{base}VersoloPDF-1.4.0-macos.zip.sig"}},
-              {{"name": "VersoloPDF-1.4.0-windows-x64.zip.minisig", "browser_download_url": "{base}VersoloPDF-1.4.0-windows-x64.zip.minisig"}},
+              {{"name": "VersoloPDF-1.4.0-windows-x64-setup.exe.minisig", "browser_download_url": "{base}VersoloPDF-1.4.0-windows-x64-setup.exe.minisig"}},
               {{"name": "VersoloPDF-1.4.0-macos.zip.minisig", "browser_download_url": "{base}VersoloPDF-1.4.0-macos.zip.minisig"}},
-              {{"name": "VersoloPDF-1.3.0-windows-x64.zip.minisig", "browser_download_url": "{base}VersoloPDF-1.3.0-windows-x64.zip.minisig"}}
+              {{"name": "VersoloPDF-1.3.0-windows-x64-setup.exe.minisig", "browser_download_url": "{base}VersoloPDF-1.3.0-windows-x64-setup.exe.minisig"}}
             ]}}"#
         );
         let r = parse_release(&json).unwrap();
-        assert!(r.windows_sig.is_some() && r.macos_sig.is_some());
+        assert!(r.macos_sig.is_some());
         assert!(r.windows_minisig.as_ref().is_some_and(|a| a.name.starts_with("VersoloPDF-1.4.0-")));
         assert!(r.macos_minisig.is_some());
+        // The package for running without installation is no update (and
+        // older versions, which look for "….zip", are not offered one).
+        let zip = json.replace("x64-setup.exe", "x64-portable.zip");
+        assert!(parse_release(&zip).unwrap().windows.is_none());
         // Without a signature nothing is downloaded.
         let mut unsigned = r.clone();
         unsigned.windows_minisig = None;
@@ -1532,11 +1350,12 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn hidden_read_only_copy_is_not_written() {
         let hidden = Path::new("/private/var/folders/x/T/AppTranslocation/ABC/d/VersoloPDF.app");
         let update = Downloaded {
-            zip: PathBuf::from("/tmp/neu.zip"),
+            package: PathBuf::from("/tmp/neu.zip"),
             signature: PathBuf::from("/tmp/neu.zip.minisig"),
             version: "99.0.0".into(),
         };
@@ -1545,6 +1364,7 @@ mod tests {
         assert!(err.contains("Programme") || err.contains("Testbetrieb"), "{err}");
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn install_refuses_old_versions_and_other_folders() {
         let dir = tempfile::tempdir().unwrap();
@@ -1561,15 +1381,39 @@ mod tests {
         assert_eq!(install_main(&["a".into(), "b".into()]), 1);
     }
 
+    #[test]
+    fn the_installer_keeps_the_kind_of_installation() {
+        assert_eq!(setup_args(true), ["/UPDATE=1", "/NORESTART", "/ALLUSERS"]);
+        assert_eq!(setup_args(false), ["/UPDATE=1", "/NORESTART", "/CURRENTUSER"]);
+        // Nothing hidden: the user sees the installer.
+        assert!(!setup_args(true).iter().any(|a| a.contains("SILENT")));
+    }
+
     #[cfg(windows)]
     #[test]
-    fn arguments_are_quoted_for_windows() {
-        let q = |s: &str| quote_arg(std::ffi::OsStr::new(s));
-        assert_eq!(q(r"C:\Programme\VersoloPDF"), r"C:\Programme\VersoloPDF");
-        assert_eq!(q(r"C:\Program Files\VersoloPDF"), r#""C:\Program Files\VersoloPDF""#);
-        assert_eq!(q(r"C:\a b\"), r#""C:\a b\\""#);
-        assert_eq!(q(r#"a"b"#), r#""a\"b""#);
-        assert_eq!(q(""), r#""""#);
+    fn a_locked_installer_cannot_be_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("setup.exe");
+        std::fs::write(&path, b"x").unwrap();
+        let locked = open_locked(&path).unwrap();
+        assert!(std::fs::write(&path, b"y").is_err() && std::fs::remove_file(&path).is_err());
+        drop(locked);
+        std::fs::write(&path, b"y").unwrap();
+    }
+
+    /// Installs VersoloPDF for this user: only on GitHub's computers (see
+    /// the Windows workflow), with the installer in VERSOLOPDF_TEST_SETUP.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "installs the program"]
+    fn the_installer_runs_while_it_is_locked() {
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_some(), "only on GitHub's computers");
+        let path = PathBuf::from(std::env::var_os("VERSOLOPDF_TEST_SETUP").unwrap());
+        let mut args = setup_args(false).to_vec();
+        args.extend(["/VERYSILENT", "/SUPPRESSMSGBOXES"]);
+        let mut child = start_setup(open_locked(&path).unwrap(), &path, &args).unwrap();
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err(), "still locked");
+        assert!(child.wait().unwrap().success());
     }
 
     // -----------------------------------------------------------------------
@@ -1716,6 +1560,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn mac_bundle_is_found_in_the_package() {
         let base = std::env::temp_dir().join(format!("versolopdf-pkg-{}", std::process::id()));

@@ -22,6 +22,12 @@ static HELPER_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// What the last helper reported.
 static LAST: Mutex<Option<Protection>> = Mutex::new(None);
 
+/// A helper program that could not be started. It is not tried again until
+/// VersoloPDF starts anew (or protected mode is switched on again): the cause
+/// does not go away by itself, and repeated attempts look like an attack to
+/// protection software.
+static GIVEN_UP: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// How a request may take before the helper is ended.
 const ANSWER_LIMIT: Duration = Duration::from_secs(180);
 /// How long the helper may take to start.
@@ -51,6 +57,7 @@ pub fn helper_program(main_exe: &std::path::Path) -> PathBuf {
 
 /// Protected mode: documents are read by `exe` started as helper.
 pub fn use_helper(exe: PathBuf) {
+    give_up(None);
     if let Ok(mut h) = HELPER_EXE.lock() {
         *h = Some(exe);
     }
@@ -73,9 +80,23 @@ pub fn set_enabled(on: bool) {
     let was = ENABLED.swap(on, std::sync::atomic::Ordering::Relaxed);
     if !on {
         set_status(Protection::Off("Geschützter Modus ist ausgeschaltet.".into()));
-    } else if !was && let Ok(mut last) = LAST.lock() {
-        *last = None;
+    } else if !was {
+        give_up(None);
+        if let Ok(mut last) = LAST.lock() {
+            *last = None;
+        }
     }
+}
+
+fn give_up(exe: Option<PathBuf>) {
+    if let Ok(mut g) = GIVEN_UP.lock() {
+        *g = exe;
+    }
+}
+
+/// The helper program in use, if any.
+pub fn current_helper() -> Option<PathBuf> {
+    helper_exe()
 }
 
 fn helper_exe() -> Option<PathBuf> {
@@ -106,7 +127,11 @@ enum Conn {
     Remote(Helper),
 }
 
-fn start_helper(exe: &std::path::Path) -> Result<Helper> {
+/// A started helper and the protection it reported. The status is only shown
+/// once the helper is used: one prepared in the background may never be.
+type Started = (Helper, Protection);
+
+fn start_helper(exe: &std::path::Path) -> Result<Started> {
     let fail = |e: String| Error::Pdfium(format!("PDF-Kern konnte nicht gestartet werden: {e}"));
     let started = std::time::Instant::now();
     let mut helper = sandbox::spawn(exe).map_err(|e| fail(e.to_string()))?;
@@ -115,7 +140,7 @@ fn start_helper(exe: &std::path::Path) -> Result<Helper> {
     if hello.protocol != PROTOCOL {
         return Err(fail(format!("protocol {}", hello.protocol)));
     }
-    if hello.locked {
+    let status = if hello.locked {
         // Once per run in the log; every document (and every preview) gets
         // its own helper, which would fill it.
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -125,17 +150,17 @@ fn start_helper(exe: &std::path::Path) -> Result<Helper> {
         } else {
             log::info!("PDF-Kern geschützt gestartet: {} ({ms} ms)", hello.detail);
         }
-        set_status(Protection::Protected(hello.detail));
+        Protection::Protected(hello.detail)
     } else {
         log::warn!("PDF engine helper without full restrictions: {}", hello.detail);
-        set_status(Protection::Partial(hello.detail));
-    }
-    Ok(helper)
+        Protection::Partial(hello.detail)
+    };
+    Ok((helper, status))
 }
 
 /// A helper started in advance (it has not seen any document yet), so a
 /// document opens without waiting for a new process.
-type Spare = (PathBuf, std::thread::JoinHandle<Result<Helper>>);
+type Spare = (PathBuf, std::thread::JoinHandle<Result<Started>>);
 static SPARE: Mutex<Option<Spare>> = Mutex::new(None);
 
 fn start_spare(exe: PathBuf) {
@@ -160,29 +185,28 @@ fn alive(helper: &mut Helper) -> bool {
 /// next one is started in the background.
 fn take_helper(exe: &std::path::Path) -> Result<Helper> {
     let spare = SPARE.lock().ok().and_then(|mut s| s.take());
-    let helper = match spare {
-        Some((spare_exe, handle)) if spare_exe == exe => handle
-            .join()
-            .unwrap_or_else(|_| Err(Error::Pdfium("engine start".into())))
-            .and_then(|mut h| if alive(&mut h) { Ok(h) } else { Err(Error::Pdfium("spare ended".into())) }),
-        _ => start_helper(exe),
+    let (helper, status) = match spare {
+        Some((spare_exe, handle)) if spare_exe == exe => {
+            let mut h = handle.join().unwrap_or_else(|_| Err(Error::Pdfium("engine start".into())))?;
+            // It may have ended while waiting: then a new one.
+            if alive(&mut h.0) { h } else { start_helper(exe)? }
+        }
+        _ => start_helper(exe)?,
     };
-    let helper = match helper {
-        Ok(h) => h,
-        // The one in advance may have failed (or ended): once more directly.
-        Err(_) => start_helper(exe)?,
-    };
+    set_status(status);
     start_spare(exe.to_path_buf());
     Ok(helper)
 }
 
 fn connect() -> Conn {
-    if let Some(exe) = helper_exe() {
+    let given_up = GIVEN_UP.lock().ok().and_then(|g| g.clone());
+    if let Some(exe) = helper_exe().filter(|e| given_up.as_ref() != Some(e)) {
         match take_helper(&exe) {
             Ok(h) => return Conn::Remote(h),
             Err(e) => {
                 log::warn!("{e}; PDFium runs inside the program");
                 set_status(Protection::Off(e.to_string()));
+                give_up(Some(exe));
             }
         }
     }

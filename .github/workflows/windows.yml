@@ -1,12 +1,21 @@
 # Builds and tests VersoloPDF on a Windows computer of GitHub: the unit
 # tests, the sandbox of the PDF engine helper (AppContainer) with the release
-# build of the helper, as shipped, and a start test of the program.
+# build of the helper, as shipped, a start test of the program, and the
+# installer: first installation, update over it, uninstalling. Started by hand
+# with a release tag, a second job builds the installer from the package
+# VersoloPDF-<version>-windows-x64-portable.zip of that (draft) release and
+# adds it there.
 name: Windows
 
 on:
   push:
     branches: [master, "test-*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Build the installer for this release (e.g. v1.5.5); empty: tests only"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -44,8 +53,17 @@ jobs:
           "$(ls "C:/Program Files/Microsoft Visual Studio"/*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe | head -1)" //dependents target/release/versolopdf-engine.exe | tee deps.txt
           ! grep -iE "propsys|uiautomation|user32|gdi32|opengl32|dxgi" deps.txt
 
+      - name: Update download (WinHTTP)
+        run: cargo test --locked --lib github_answers -- --ignored --nocapture
+
+      # As in the unpacked package: the two files lie side by side, and the
+      # program shares them with the sandbox itself.
+      - name: Files of the package
+        run: Copy-Item vendor\pdfium\win-x64\bin\pdfium.dll target\release\
+
       - name: Sandbox of the PDF engine
         env:
+          VERSOLOPDF_ENGINE_IN_PLACE: "1"
           VERSOLOPDF_ENGINE_EXE: ${{ github.workspace }}\target\release\versolopdf-engine.exe
         run: cargo test --locked --test engine -- --nocapture --test-threads=1
 
@@ -59,6 +77,57 @@ jobs:
           $env:VERSOLOPDF_ENGINE_EXE = Join-Path $d 'versolopdf-engine.exe'
           $env:VERSOLOPDF_ENGINE_IN_PLACE = '1'
           cargo test --locked --test engine -- --nocapture --test-threads=1
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup not installed' }
+          choco list innosetup
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $pkg = "$env:RUNNER_TEMP\pkg\VersoloPDF-$version-windows-x64"
+          New-Item -ItemType Directory -Force "$pkg\licenses\pdfium" | Out-Null
+          Copy-Item target\release\versolopdf.exe "$pkg\VersoloPDF.exe"
+          Copy-Item target\release\versolopdf-engine.exe, vendor\pdfium\win-x64\bin\pdfium.dll, README.md, LICENSE-MIT, LICENSE-APACHE, THIRD_PARTY_NOTICES.md, SECURITY.md $pkg
+          Copy-Item vendor\pdfium\win-x64\LICENSE "$pkg\licenses\pdfium\"
+          $zip = "$env:RUNNER_TEMP\VersoloPDF-$version-windows-x64-portable.zip"
+          Compress-Archive -Path $pkg -DestinationPath $zip -Force
+          .\scripts\make-installer.ps1 $zip
+          $setup = "$env:RUNNER_TEMP\VersoloPDF-$version-windows-x64-setup.exe"
+          $app = "$env:LOCALAPPDATA\Programs\VersoloPDF"
+          # First installation, for this user.
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "first installation: $($p.ExitCode)" }
+          # What an update of 1.5.4 leaves behind, and a changed program file.
+          Set-Content "$app\VersoloPDF.exe.old" 'x'
+          Set-Content "$app\update-old-files.txt" 'x'
+          Set-Content "$app\README.md" 'old'
+          # The user took the file association away since then.
+          Remove-ItemProperty 'HKCU:\Software\Classes\.pdf' -Name '(default)' -ErrorAction SilentlyContinue
+          # The update, started the way VersoloPDF does it (file locked).
+          $env:VERSOLOPDF_TEST_SETUP = $setup
+          cargo test --locked --lib the_installer_runs_while_it_is_locked -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'update failed' }
+          if ((Test-Path "$app\VersoloPDF.exe.old") -or (Test-Path "$app\update-old-files.txt")) { throw 'leftovers not removed' }
+          if ((Get-FileHash "$app\README.md").Hash -ne (Get-FileHash README.md).Hash) { throw 'files not replaced' }
+          if ((Get-FileHash "$app\VersoloPDF.exe").Hash -ne (Get-FileHash target\release\versolopdf.exe).Hash) { throw 'program differs' }
+          if ((Get-ItemProperty 'HKCU:\Software\Classes\.pdf' -ErrorAction SilentlyContinue).'(default)') { throw 'the update changed the file association' }
+          # The protected PDF engine from the installed folder, nothing copied.
+          $env:VERSOLOPDF_ENGINE_EXE = "$app\versolopdf-engine.exe"
+          $env:VERSOLOPDF_ENGINE_IN_PLACE = '1'
+          cargo test --locked --test engine -- --nocapture --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw 'engine of the installed copy' }
+          if (Test-Path "$env:LOCALAPPDATA\VersoloPDF\engine") { throw 'the engine was copied' }
+          $p = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall: $($p.ExitCode)" }
+          Start-Sleep 5
+          if (Test-Path "$app\VersoloPDF.exe") { throw 'not uninstalled' }
 
       - name: Start test of the program
         # Hosted runners may have no real desktop for the window.
@@ -78,3 +147,39 @@ jobs:
 
       - name: Interface tests
         run: cargo test --locked --test ui
+
+  installer:
+    if: inputs.release_tag != ''
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: write # only used to add the installer to the release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.1 -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup not installed' }
+          choco list innosetup
+
+      - name: Build the installer and add it to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'tag must look like v1.2.3' }
+          $name = "VersoloPDF-$($env:TAG.Substring(1))-windows-x64"
+          $dir = "$env:RUNNER_TEMP\release"
+          gh release download $env:TAG --dir $dir --pattern "$name-portable.zip" --pattern "$name-portable.zip.sha256"
+          if ($LASTEXITCODE -ne 0) { throw 'package not found in the release' }
+          $want = ((Get-Content "$dir\$name-portable.zip.sha256" -Raw).Trim() -split '\s+')[0]
+          if ((Get-FileHash "$dir\$name-portable.zip").Hash -ne $want) { throw 'checksum mismatch' }
+          .\scripts\make-installer.ps1 "$dir\$name-portable.zip"
+          gh release upload $env:TAG "$dir\$name-setup.exe" "$dir\$name-setup.exe.sha256" --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'upload failed' }
